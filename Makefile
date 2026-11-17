@@ -1,10 +1,15 @@
 ROWS ?= 100000
 PREVIEW_NAME ?= sandbox-preview
+EVIDENCE_ARGS ?=
+
+.PHONY: evidence-server test-evidence
 
 .PHONY: help setup up down deploy status dashboard trino trino-init trino-smoke generate generate-full buffer stream stream-stop generate-continuous buffer-continuous mount query verify dbt-debug dbt-parse dbt-compile dbt-run dbt-test dbt-compile-trino dbt-run-trino lightdash-lint lightdash-deploy lightdash-upload lightdash-download lightdash-preview lightdash-stop-preview lightdash-config orchestrate mcp mcp-http test-mcp persona-review persona-conversation test-persona-review slides slides-build slides-export
 
 help:
 	@echo "Available commands:"
+	@echo "  make evidence-server - Serve read-only snapshot API on loopback :4174 (EVIDENCE_ARGS=...)"
+	@echo "  make test-evidence   - Run isolated evidence API tests (no infrastructure)"
 	@echo "  make setup         - Install local dependencies (k3d, kubectl)"
 	@echo "  make up            - Spin up k3d containerized cluster"
 	@echo "  make down          - Tear down k3d cluster and delete resources"
@@ -247,3 +252,9 @@ slides-build:
 slides-export:
 	@echo "=== Exporting Slidev meetup deck ==="
 	@npm --prefix slides run export
+
+evidence-server:
+	@uv run python src/evidence_server.py $(EVIDENCE_ARGS)
+
+test-evidence:
+	@uv run python src/test_evidence_server.py -v

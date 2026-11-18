@@ -387,7 +387,14 @@ class DocsHandler(BaseHTTPRequestHandler):
         allowed_origins = {ORIGIN, *(f"http://{host}" for host in hosts)}
         if origins and (len(origins) != 1 or origins[0] not in allowed_origins):
             return self.send_error(403)
-        filename = "index.html" if self.path == "/" else self.path.removeprefix("/")
+        try:
+            parsed = urlsplit(self.path)
+        except ValueError:
+            return self.send_error(404)
+        if (parsed.scheme or parsed.netloc or parsed.fragment
+                or any(ord(char) < 33 for char in self.path)):
+            return self.send_error(404)
+        filename = "index.html" if parsed.path == "/" else parsed.path.removeprefix("/")
         try:
             artifact = docs_artifact(self.server.root, filename)
         except OSError:

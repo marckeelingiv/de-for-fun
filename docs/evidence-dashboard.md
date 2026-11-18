@@ -255,8 +255,10 @@ uv run python src/evidence_server.py --serve-docs --port 8085
 ```
 
 This subprocess binds only `127.0.0.1`. Only `/` (index), `/index.html`,
-`/manifest.json`, and `/catalog.json` are served. The bundled dbt index is
-self-contained; no extra static assets are allowlisted. No files are overwritten,
+`/manifest.json`, and `/catalog.json` are served. Query strings (including dbt's
+`?cb=1794963141967` cache buster) are inert; only the exact URL path selects an
+artifact. The bundled dbt index is self-contained; no extra static assets are
+allowlisted. No files are overwritten,
 no browser is opened, and directories are never listed. The server opens regular
 files with no-follow checks on each path component: file/directory symlinks,
 traversal, database files (including snapshot/runtime DuckDB), Dagster storage,

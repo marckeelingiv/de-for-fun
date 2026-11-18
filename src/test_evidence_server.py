@@ -216,12 +216,23 @@ class EvidenceTests(unittest.TestCase):
 
             for path in ("/", "/index.html", "/manifest.json", "/catalog.json"):
                 self.assertEqual(get(path)[0], 200, path)
+                self.assertEqual(get(path + "?cb=1794963141967"), get(path), path)
+            self.assertEqual(get("/manifest.json?file=dev.duckdb&cb=anything"),
+                             get("/manifest.json"))
             self.assertEqual(get("/")[1], b"<html>dbt docs</html>")
             for path in ("/dev.duckdb", "/evidence-runtime.duckdb",
                          "/evidence-dagster-session/", "/evidence-dagster-session/storage.db",
-                         "/escape.json", "/../manifest.json", "/%2e%2e/manifest.json"):
+                         "/escape.json", "/../manifest.json", "/%2e%2e/manifest.json",
+                         "/%6danifest.json", "/manifest.json/../dev.duckdb",
+                         "/manifest.json#ignored",
+                         f"http://127.0.0.1:{server.server_port}/manifest.json"):
                 self.assertEqual(get(path)[0], 404, path)
+                self.assertEqual(get(path + "?cb=1794963141967")[0], 404, path)
             self.assertEqual(get("/manifest.json", {"Host": "evil.example"})[0], 403)
+            self.assertEqual(get("/manifest.json?cb=1794963141967",
+                                 {"Host": "evil.example"})[0], 403)
+            self.assertEqual(get("/catalog.json?cb=1794963141967",
+                                 {"Origin": "http://evil.example"})[0], 403)
             self.assertEqual(get("/", {"Host": f"127.0.0.1:{server.server_port}.evil"})[0], 403)
             self.assertEqual(get("/", {"Origin": "http://evil.example"})[0], 403)
             for hosts in ([], [f"127.0.0.1:{server.server_port}", "evil.example"]):
@@ -240,6 +251,7 @@ class EvidenceTests(unittest.TestCase):
             (target / "catalog.json").unlink()
             (target / "catalog.json").symlink_to(self.db)
             self.assertEqual(get("/catalog.json")[0], 404)
+            self.assertEqual(get("/catalog.json?cb=1794963141967")[0], 404)
             self.assertIn("dbt_project/target/catalog.json", missing_docs(self.root))
             (target / "index.html").unlink()
             (target / "index.html").symlink_to(self.root / "dbt_project/models/example.sql")
@@ -248,6 +260,7 @@ class EvidenceTests(unittest.TestCase):
             target.rename(target.with_name("saved-target"))
             target.symlink_to(target.with_name("saved-target"), target_is_directory=True)
             self.assertEqual(get("/manifest.json")[0], 404)
+            self.assertEqual(get("/manifest.json?cb=1794963141967")[0], 404)
         finally:
             server.shutdown()
             server.server_close()

@@ -1,0 +1,114 @@
+{
+  "spaceSlug": "lesson-visual-demo-20261118",
+  "updatedAt": "2026-11-18T07:00:00.000Z",
+  "slug": "lesson-visual-historical-demo",
+  "name": "DE for Fun — Visual lesson · NOT LIVE",
+  "description": "Historical generated demo. SEG: 2025-07-12; Podium: 2024. No shared calendar filter or daily-history claim.",
+  "charts": [
+    {
+      "slug": "lesson-visual-revenue-kpi",
+      "name": "SEG · Total revenue",
+      "explore": "mtt_dynamic_pricing",
+      "metric": "total_revenue_sum",
+      "type": "big_number",
+      "description": "Historical generated demo, NOT LIVE. SEG 2025-07-12. Sum of stored revenue, all three SEG tenants; currency unit unspecified."
+    },
+    {
+      "slug": "lesson-visual-transactions-kpi",
+      "name": "SEG · Transactions",
+      "explore": "mtt_dynamic_pricing",
+      "metric": "transaction_count_sum",
+      "type": "big_number",
+      "description": "Historical generated demo, NOT LIVE. SEG 2025-07-12. Sum of transaction_count, not count of mart rows."
+    },
+    {
+      "slug": "lesson-visual-tokens-kpi",
+      "name": "Podium · AI tokens (2024)",
+      "explore": "mtt_ai_slas",
+      "metric": "ai_token_consumption",
+      "type": "big_number",
+      "description": "Historical generated demo, NOT LIVE. Podium 2024 source coverage. All 7,000 telemetry inputs, including unmatched telemetry."
+    },
+    {
+      "slug": "lesson-visual-hourly-revenue",
+      "name": "SEG · Revenue by hour — 12 Jul 2025",
+      "explore": "mtt_dynamic_pricing",
+      "metric": "total_revenue_sum",
+      "dimension": "lesson_seg_hour",
+      "customDimensions": [
+        {"id": "lesson_seg_hour", "name": "Hour on 2025-07-12", "table": "mtt_dynamic_pricing", "type": "sql", "sql": "${TABLE}.hour", "dimensionType": "number"}
+      ],
+      "type": "line",
+      "seriesName": "Revenue",
+      "color": "#2563EB",
+      "axis": "Hour · 2025-07-12",
+      "unit": "Revenue",
+      "description": "Historical generated demo, NOT LIVE. Only observed hours 18–22, ordered numerically. Read-only source query confirmed all 10,000 POS transactions fall on 2025-07-12. Stored mart hour, chart-local SQL dimension; not daily history, no invented zero points. Unsafe for future multi-day inputs because mart omits calendar date from aggregation."
+    },
+    {
+      "slug": "lesson-visual-vendor-revenue",
+      "name": "SEG · Revenue ranked by vendor",
+      "explore": "mtt_dynamic_pricing",
+      "metric": "total_revenue_sum",
+      "dimension": "mtt_dynamic_pricing_vendor_id",
+      "type": "bar",
+      "seriesName": "Revenue",
+      "color": "#14B8A6",
+      "axis": "Vendor ID",
+      "unit": "Revenue",
+      "description": "Historical generated demo, NOT LIVE. SEG 2025-07-12. Vendor IDs aggregated across all SEG tenants; descending revenue. No vendor-to-zone attribution."
+    },
+    {
+      "slug": "lesson-visual-tenant-sentiment",
+      "name": "Podium · Sentiment by tenant (2024)",
+      "explore": "mtt_merchant_sentiment",
+      "metric": "merchant_sentiment_score",
+      "dimension": "mtt_merchant_sentiment_tenant_id",
+      "type": "bar",
+      "seriesName": "Mean merchant sentiment",
+      "color": "#8B5CF6",
+      "axis": "Podium tenant",
+      "unit": "Sentiment · −1 to +1",
+      "min": "-1",
+      "max": "1",
+      "description": "Historical generated demo, NOT LIVE. Podium 2024. Descending unweighted average of stored merchant sentiment scores per tenant, not interaction-weighted or daily. Tenant-safe enrichment matches only 2,330/10,000 interactions."
+    },
+    {
+      "slug": "lesson-visual-tenant-sla",
+      "name": "Podium · AI SLA by tenant (2024)",
+      "explore": "mtt_ai_slas",
+      "metric": "ai_sla_compliance",
+      "dimension": "mtt_ai_slas_tenant_id",
+      "type": "bar",
+      "seriesName": "SLA compliance fraction",
+      "color": "#F59E0B",
+      "axis": "Podium tenant",
+      "unit": "Compliance · 0 to 1",
+      "max": "1",
+      "description": "Historical generated demo, NOT LIVE. Podium 2024. Stored tenant SLA compliance fraction, not already-scaled percent. One mart row per tenant; all 7,000 telemetry records retained, including 4,670 orphan telemetry."
+    }
+  ],
+  "tiles": [
+    {
+      "x": 0, "y": 0, "w": 36, "h": 2,
+      "properties": {
+        "title": "Historical generated demo — NOT LIVE",
+        "content": "**SEG arena · 12 Jul 2025 (hours 18–22)**  |  **Podium AI · 2024** — Separate historical domains; no live ingestion, shared dates, or cross-domain joins."
+      }
+    },
+    {"chart": 0, "x": 0, "y": 2, "w": 12, "h": 2},
+    {"chart": 1, "x": 12, "y": 2, "w": 12, "h": 2},
+    {"chart": 2, "x": 24, "y": 2, "w": 12, "h": 2},
+    {"chart": 3, "x": 0, "y": 4, "w": 22, "h": 6},
+    {"chart": 4, "x": 22, "y": 4, "w": 14, "h": 6},
+    {"chart": 5, "x": 0, "y": 10, "w": 18, "h": 5},
+    {"chart": 6, "x": 18, "y": 10, "w": 18, "h": 5},
+    {
+      "x": 0, "y": 15, "w": 36, "h": 3,
+      "properties": {
+        "title": "Read the charts honestly",
+        "content": "**Coverage:** SEG = seg_001–003; Podium = podium_001–003. Vendor IDs combine SEG tenants. **Weighting:** sentiment is an unweighted merchant-row mean; SLA is a stored tenant fraction (0.89 means 89%). **Matching:** 2,330/10,000 interactions matched; 4,670 orphan telemetry retained in AI metrics.\n\n**Grain:** marts are not daily history; minimum-date labels are not a calendar series. The hour line is valid only for this verified single-day release (18–22); missing hours are not filled with zeros. No freshness, incremental-correctness, or production claim."
+      }
+    }
+  ]
+}

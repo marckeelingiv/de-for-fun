@@ -23,6 +23,8 @@ from src.lightdash_content import require_chart_references
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "0.1575.0"
 NODE_VERSION = "22.23.5"
+LESSON_MODELS = ("mtt_arena_bottlenecks", "mtt_dynamic_pricing",
+                 "mtt_merchant_sentiment", "mtt_ai_slas")
 
 
 def stage_project(root, project):
@@ -247,8 +249,11 @@ def run(args, root=ROOT, env=None, *, release=None):
             result = owned_command(
                 ["uv", "run", "--offline", "--no-sync", "--project",
                  str(root / "lightdash/dbt"), str(node), str(binary), "deploy",
-                 "--project-dir", str(project), "--profiles-dir", str(project),
-                 "--target", "trino", "--use-dbt-list", "false"],
+                  "--project-dir", str(project), "--profiles-dir", str(project),
+                  "--target", "trino", "--use-dbt-list", "false"]
+                 # Base models have no declared dimensions. Lesson explores are
+                 # the four metric-bearing marts, not ingestion/internal tables.
+                 + (["--select", *LESSON_MODELS] if release is not None else []),
                 cwd=root, env=child_env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 timeout=300,

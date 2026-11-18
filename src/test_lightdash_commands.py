@@ -143,6 +143,25 @@ class LightdashCommandTests(unittest.TestCase):
         self.call.assert_not_called()
         self.deploy_call.assert_not_called()
 
+    def test_lesson_deploy_selects_only_metric_marts_with_real_compile(self):
+        from scripts import lesson_release
+        self.tool()
+        original_stage = lesson_release.stage
+        with patch.object(lesson_release, "stage",
+                          side_effect=lambda root, project, release:
+                          original_stage(lightdash.ROOT, project, release)):
+            lightdash.run(["deploy", "--target", "trino"], self.root, self.env,
+                          release=lesson_release.EXISTING)
+        argv = self.deploy_call.call_args.args[0]
+        self.assertEqual(argv[argv.index("--select") + 1:], list(lightdash.LESSON_MODELS))
+        self.assertEqual(set(lightdash.LESSON_MODELS), {
+            "mtt_arena_bottlenecks", "mtt_dynamic_pricing",
+            "mtt_merchant_sentiment", "mtt_ai_slas",
+        })
+        self.assertNotIn("--skip-dbt-compile", argv)
+        self.assertNotIn("--skip-warehouse-catalog", argv)
+        self.assertNotIn("--ignore-errors", argv)
+
     def test_deploy_fixed_argv_isolated_context_and_artifacts(self):
         binary = self.tool()
         self.env.update({

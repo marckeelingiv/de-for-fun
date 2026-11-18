@@ -113,6 +113,11 @@ cluster, not a production security boundary.
 Postgres (2Gi), RustFS (5Gi), Trino data/metastore (2Gi), and the empty Lightdash
 data mount (2Gi) use local-path PVCs. Recreate strategies avoid overlapping
 writers on updates. Trino data is owned by UID 1000, mode 0700, not world-writable.
+Its native local filesystem root is explicitly `local.location=/data/trino`;
+`local:///metastore` resolves under that PVC. Without an explicit root, Trino 477
+uses a temporary directory even when the URI looks like an absolute host path.
+After editing the Trino ConfigMap, explicitly restart only Trino to reload its
+subPath-mounted configuration; ordinary repeated serving deploys do not force it.
 Data survives pod replacement, **not cluster/PVC deletion or disk loss**.
 local-path volumes normally have Delete reclaim policy: never use `make down`,
 delete a PVC, prune Docker resources, or rebuild the cluster to troubleshoot.

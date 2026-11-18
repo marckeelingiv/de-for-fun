@@ -22,11 +22,12 @@ data:
   hive.properties: |
     connector.name=hive
     hive.metastore=file
-    hive.metastore.catalog.dir=local:///data/trino/metastore
+    hive.metastore.catalog.dir=local:///metastore
     hive.metastore.disable-location-checks=true
     hive.recursive-directories=true
     hive.non-managed-table-writes-enabled=true
     fs.native-local.enabled=true
+    local.location=/data/trino
     fs.native-s3.enabled=true
     s3.endpoint=http://minio:9000
     s3.aws-access-key=${ENV:MINIO_ROOT_USER}

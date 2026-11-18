@@ -143,6 +143,10 @@ class ServingStackTests(unittest.TestCase):
             if resource["kind"] == "Service":
                 self.assertEqual(resource["spec"]["type"], "ClusterIP")
         trino = deployments["trino"]["spec"]["template"]["spec"]
+        catalog = next(r for r in resources if r["metadata"]["name"] == "trino-config")["data"]["hive.properties"]
+        self.assertIn("local.location=/data/trino\n", catalog)
+        self.assertIn("hive.metastore.catalog.dir=local:///metastore\n", catalog)
+        self.assertNotIn("local:///data/trino/metastore", catalog)
         self.assertEqual(trino["volumes"][1]["persistentVolumeClaim"]["claimName"], "trino-data-pvc")
         self.assertNotIn("777", json.dumps(trino))
         for probe in ("startupProbe", "readinessProbe"):

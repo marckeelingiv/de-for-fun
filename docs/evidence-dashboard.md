@@ -105,6 +105,9 @@ The manifest is loaded once per API session. Current SQL is read from this
 worktree on each model request. The database is opened read-only per observation.
 File modification time does not prove a build timestamp, and neither a manifest
 timestamp nor SQL text proves which code built the selected snapshot.
+Absolute `snapshot_path` and `manifest_path` are private operator configuration:
+frontends must exclude them from clean audience messages. Project provenance
+onto rendered evidence fields, rather than forwarding this whole object.
 
 ### Lineage
 
@@ -235,16 +238,32 @@ execution is requested. A human can still initiate work inside Dagster: this is
 a real control UI, not a read-only mock. The UI must explicitly say its runtime
 database differs from the evidence snapshot and that real builds require the
 normal MinIO/data prerequisites. Shutdown terminates only owned process groups.
+Group ownership is retained even when a launcher exits. Before replacing an
+exited launcher, its old group is terminated and the leader reaped; shutdown does
+the same for every retained group. Starts and shutdown share a lock, and starts
+after shutdown begins fail with `503 server_closing`. No port occupant is killed.
 
 **Docs** requires existing `manifest.json`, `catalog.json`, and `index.html` in
 this worktree's `dbt_project/target`, independently of the selected evidence
 manifest path. Missing artifacts yield `409 missing_artifacts`; no generation
-is run. The fixed command is:
+is run. The dbt docs UI uses a guarded stdlib artifact server, **not**
+`dbt docs serve` (which would expose the entire target). The exact fixed argv,
+from this worktree, is:
 
 ```sh
-uv run dbt docs serve --host 127.0.0.1 --port 8085 --no-browser \
-  --project-dir dbt_project --profiles-dir dbt_project
+uv run python src/evidence_server.py --serve-docs --port 8085
 ```
+
+This subprocess binds only `127.0.0.1`. Only `/` (index), `/index.html`,
+`/manifest.json`, and `/catalog.json` are served. The bundled dbt index is
+self-contained; no extra static assets are allowlisted. No files are overwritten,
+no browser is opened, and directories are never listed. The server opens regular
+files with no-follow checks on each path component: file/directory symlinks,
+traversal, database files (including snapshot/runtime DuckDB), Dagster storage,
+and every other target file are refused. Host must be exactly
+`127.0.0.1:8085` or `localhost:8085` (one header); foreign Origin is refused
+(absent Origin, this docs origin, or the studio Origin are allowed). It adds no
+CORS permission. These read-only docs requests need no API session token.
 
 Docs may therefore describe a different artifact set from an explicitly selected
 external evidence manifest. Never imply they are automatically synchronized.
@@ -295,10 +314,11 @@ Errors have the normal version/time envelope plus:
 * `422 invalid_relation`, `snapshot_query_unavailable` (includes blocked external
   IO, missing/incompatible relations, memory limits and query timeout)
 * `429 query_busy`
-* `503 missing_snapshot`, `service_start_failed`
+* `503 missing_snapshot`, `service_start_failed`, `server_closing`
 * `500 internal_error` (sanitized, no SQL/profile/error-text leakage)
 
 No frontend is included in this wave. Tests use temporary DuckDB databases,
-temporary manifests and owned temporary HTTP servers; service starts are mocked.
+temporary manifests and owned temporary HTTP servers (including docs artifact
+boundary checks); subprocess starts and lifecycle/group cleanup are mocked.
 Do not run `src/test_mcp_server.py` as part of this verification: its teardown
 deletes charts.

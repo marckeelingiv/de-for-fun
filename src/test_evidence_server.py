@@ -2,17 +2,20 @@
 
 import http.client
 import json
+import signal
+import subprocess
 from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import quote
 
 import duckdb
 
-from evidence_server import APIError, Evidence, MAX_RESPONSE, ORIGIN, Server, lightdash_config
+from evidence_server import (APIError, DocsServer, Evidence, MAX_RESPONSE, ORIGIN,
+                             Server, lightdash_config, missing_docs)
 
 
 MODEL = "model.demo.example"
@@ -185,9 +188,183 @@ class EvidenceTests(unittest.TestCase):
             self.assertTrue(body["service"]["owned"])
         self.assertEqual(popen.call_count, 1)
         argv = popen.call_args.args[0]
-        self.assertIn("--no-browser", argv)
-        self.assertEqual(argv[argv.index("--host") + 1], "127.0.0.1")
+        self.assertEqual(argv, ["uv", "run", "python", "src/evidence_server.py",
+                                "--serve-docs", "--port", "8085"])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
         self.assertNotIn("shell", popen.call_args.kwargs)
+
+    def test_docs_artifact_server_boundary(self):
+        target = self.root / "dbt_project/target"
+        (target / "catalog.json").write_text('{"nodes":{}}')
+        (target / "index.html").write_text("<html>dbt docs</html>")
+        (target / "evidence-runtime.duckdb").write_text("private")
+        (target / "evidence-dagster-session").mkdir()
+        (target / "evidence-dagster-session/storage.db").write_text("private")
+        (target / "escape.json").symlink_to(self.path)
+        server = DocsServer(("127.0.0.1", 0), self.root)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def get(path, headers=None):
+                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                try:
+                    connection.request("GET", path, headers=headers or {})
+                    response = connection.getresponse()
+                    return response.status, response.read()
+                finally:
+                    connection.close()
+
+            for path in ("/", "/index.html", "/manifest.json", "/catalog.json"):
+                self.assertEqual(get(path)[0], 200, path)
+            self.assertEqual(get("/")[1], b"<html>dbt docs</html>")
+            for path in ("/dev.duckdb", "/evidence-runtime.duckdb",
+                         "/evidence-dagster-session/", "/evidence-dagster-session/storage.db",
+                         "/escape.json", "/../manifest.json", "/%2e%2e/manifest.json"):
+                self.assertEqual(get(path)[0], 404, path)
+            self.assertEqual(get("/manifest.json", {"Host": "evil.example"})[0], 403)
+            self.assertEqual(get("/", {"Host": f"127.0.0.1:{server.server_port}.evil"})[0], 403)
+            self.assertEqual(get("/", {"Origin": "http://evil.example"})[0], 403)
+            for hosts in ([], [f"127.0.0.1:{server.server_port}", "evil.example"]):
+                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                try:
+                    connection.putrequest("GET", "/manifest.json", skip_host=True)
+                    for host in hosts:
+                        connection.putheader("Host", host)
+                    connection.endheaders()
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 403)
+                    response.read()
+                finally:
+                    connection.close()
+            # Even an allowlisted name may not point at a private file (inside or outside target).
+            (target / "catalog.json").unlink()
+            (target / "catalog.json").symlink_to(self.db)
+            self.assertEqual(get("/catalog.json")[0], 404)
+            self.assertIn("dbt_project/target/catalog.json", missing_docs(self.root))
+            (target / "index.html").unlink()
+            (target / "index.html").symlink_to(self.root / "dbt_project/models/example.sql")
+            self.assertEqual(get("/")[0], 404)
+            # Directory symlinks are rejected as well, even to the old valid target.
+            target.rename(target.with_name("saved-target"))
+            target.symlink_to(target.with_name("saved-target"), target_is_directory=True)
+            self.assertEqual(get("/manifest.json")[0], 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+        with self.assertRaises(ValueError):
+            DocsServer(("0.0.0.0", 0), self.root)
+
+    @patch("evidence_server.os.killpg")
+    def test_shutdown_cleans_exited_leader_group_and_reaps(self, kill):
+        process = Mock(pid=81234)
+        process.poll.return_value = 0
+        self.evidence.processes["docs"] = process
+        self.evidence.process_groups["docs"] = process.pid
+        self.evidence.close()
+        self.assertEqual(kill.call_args_list,
+                         [call(81234, signal.SIGTERM), call(81234, signal.SIGKILL)])
+        process.wait.assert_called_with(timeout=3)
+        self.assertEqual(self.evidence.process_groups, {})
+        self.evidence.close()
+        self.assertEqual(kill.call_count, 2)
+        with self.assertRaises(APIError) as raised:
+            self.evidence.start("docs")
+        self.assertEqual(raised.exception.code, "server_closing")
+
+    @patch("evidence_server.os.killpg")
+    @patch("evidence_server.subprocess.Popen")
+    def test_restart_cleans_old_group_before_probe_or_replace(self, popen, kill):
+        old = Mock(pid=81234)
+        old.poll.return_value = 1
+        self.evidence.processes["docs"] = old
+        self.evidence.process_groups["docs"] = old.pid
+        target = self.root / "dbt_project/target"
+        (target / "catalog.json").write_text("{}")
+        (target / "index.html").write_text("")
+        new = Mock(pid=81235)
+        new.poll.return_value = None
+        popen.return_value = new
+        def probe(_):
+            if not popen.called:
+                self.assertEqual(kill.call_count, 2)
+                self.assertEqual(self.evidence.process_groups, {})
+            return False
+        with patch("evidence_server.reachable", side_effect=probe):
+            self.evidence.start("docs")
+        self.assertEqual(self.evidence.process_groups, {"docs": 81235})
+        self.assertIs(self.evidence.processes["docs"], new)
+        self.evidence.close()
+        self.assertEqual(kill.call_args_list[-2:],
+                         [call(81235, signal.SIGTERM), call(81235, signal.SIGKILL)])
+
+    @patch("evidence_server.os.killpg", side_effect=ProcessLookupError)
+    def test_missing_owned_group_is_harmless(self, kill):
+        process = Mock(pid=81234)
+        self.evidence.processes["docs"] = process
+        self.evidence.process_groups["docs"] = process.pid
+        self.evidence.close()
+        process.wait.assert_called_with(timeout=3)
+        self.assertEqual(self.evidence.process_groups, {})
+
+    @patch("evidence_server.os.killpg")
+    def test_running_leader_timeout_still_kills_group(self, kill):
+        process = Mock(pid=81234)
+        process.wait.side_effect = [subprocess.TimeoutExpired("owned", 3), 0]
+        self.evidence.processes["docs"] = process
+        self.evidence.process_groups["docs"] = process.pid
+        self.evidence.close()
+        self.assertEqual(kill.call_args_list,
+                         [call(81234, signal.SIGTERM), call(81234, signal.SIGKILL)])
+
+    @patch("evidence_server.reachable", return_value=False)
+    @patch("evidence_server.os.killpg")
+    @patch("evidence_server.subprocess.Popen")
+    def test_shutdown_racing_inflight_start_keeps_ownership(self, popen, kill, _probe):
+        target = self.root / "dbt_project/target"
+        (target / "catalog.json").write_text("{}")
+        (target / "index.html").write_text("")
+        entered, release, closing = threading.Event(), threading.Event(), threading.Event()
+        process = Mock(pid=81234)
+        process.poll.return_value = None
+        errors = []
+        def launch(*args, **kwargs):
+            entered.set()
+            if not release.wait(3):
+                raise RuntimeError("test launch timed out")
+            return process
+        def start():
+            try:
+                self.evidence.start("docs")
+            except Exception as error:
+                errors.append(error)
+        def close():
+            closing.set()
+            self.evidence.close()
+        popen.side_effect = launch
+        starter = threading.Thread(target=start)
+        closer = threading.Thread(target=close)
+        starter.start()
+        try:
+            self.assertTrue(entered.wait(3))
+            closer.start()
+            self.assertTrue(closing.wait(3))
+            kill.assert_not_called()  # Close cannot pass the in-flight start's lock.
+        finally:
+            release.set()
+            starter.join(3)
+            if closer.ident is not None:
+                closer.join(3)
+        self.assertFalse(starter.is_alive())
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(self.evidence.closing)
+        self.assertEqual(self.evidence.process_groups, {})
+        self.assertEqual(kill.call_args_list,
+                         [call(81234, signal.SIGTERM), call(81234, signal.SIGKILL)])
+        with self.assertRaises(APIError):
+            self.evidence.start("docs")
+        self.assertEqual(popen.call_count, 1)
 
     @patch("evidence_server.reachable", return_value=True)
     @patch("evidence_server.subprocess.Popen")

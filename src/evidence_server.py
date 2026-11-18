@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import socket
+import stat
 import subprocess
 import threading
 from urllib.parse import unquote, urlsplit
@@ -22,6 +24,41 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "http://127.0.0.1:4173"
 MAX_RESPONSE = 2 * 1024 * 1024
 QUERY_SECONDS = 3
+DOCS_FILES = {"index.html": "text/html; charset=utf-8",
+              "manifest.json": "application/json", "catalog.json": "application/json"}
+
+
+def docs_artifact(root, filename):
+    """Open only regular allowlisted artifacts, without following any symlinks."""
+    if filename not in DOCS_FILES:
+        raise FileNotFoundError()
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in ("dbt_project", "target"):
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("Not a regular docs artifact")
+            return os.fdopen(fd, "rb")
+        except Exception:
+            os.close(fd)
+            raise
+    finally:
+        os.close(directory)
+
+
+def missing_docs(root):
+    missing = []
+    for filename in DOCS_FILES:
+        try:
+            with docs_artifact(root, filename):
+                pass
+        except OSError:
+            missing.append(f"dbt_project/target/{filename}")
+    return missing
 
 
 def now():
@@ -87,6 +124,8 @@ class Evidence:
         self.query_lock = threading.Lock()
         self.service_lock = threading.Lock()
         self.processes = {}
+        self.process_groups = {}
+        self.closing = False
         self.runtime_db = Path(runtime_db).resolve() if runtime_db else None
         if self.runtime_db and (not self.runtime_db.is_relative_to(self.root / "dbt_project/target")
                                 or self.runtime_db == self.snapshot):
@@ -232,9 +271,7 @@ class Evidence:
         owned = process is not None and process.poll() is None
         missing = []
         if name == "docs":
-            missing = [f"dbt_project/target/{filename}" for filename in
-                       ("manifest.json", "catalog.json", "index.html")
-                       if not (self.root / "dbt_project/target" / filename).is_file()]
+            missing = missing_docs(self.root)
         else:
             if not self.runtime_db:
                 missing.append("explicit_separate_dagster_runtime_db")
@@ -246,7 +283,7 @@ class Evidence:
                 "runtime_database": str(self.runtime_db) if name == "dagster" and self.runtime_db else None,
                 "runtime_differs_from_snapshot": name == "dagster",
                 "note": ("Separate runtime DB; existing schedules default stopped. No rebuild requested."
-                         if name == "dagster" else "Serves existing worktree artifacts; no generation.")}
+                         if name == "dagster" else "dbt docs UI via guarded artifacts only; no generation.")}
 
     def services(self):
         lightdash = dict(self.lightdash)
@@ -271,6 +308,11 @@ class Evidence:
         if name not in ("dagster", "docs"):
             raise APIError(404, "unknown_service")
         with self.service_lock:
+            if self.closing:
+                raise APIError(503, "server_closing")
+            process = self.processes.get(name)
+            if process is not None and process.poll() is not None:
+                self.stop_owned(name)
             state = self.service(name)
             if state["owned"]:
                 return state
@@ -287,29 +329,90 @@ class Evidence:
                 argv = ["uv", "run", "dagster", "dev", "-h", "127.0.0.1", "-p", "3000",
                         "-f", "src/orchestration/definitions.py"]
             else:
-                argv = ["uv", "run", "dbt", "docs", "serve", "--host", "127.0.0.1",
-                        "--port", "8085", "--no-browser", "--project-dir", "dbt_project",
-                        "--profiles-dir", "dbt_project"]
+                argv = ["uv", "run", "python", "src/evidence_server.py", "--serve-docs",
+                        "--port", "8085"]
             try:
                 self.processes[name] = subprocess.Popen(
                     argv, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                self.process_groups[name] = self.processes[name].pid
             except OSError:
                 raise APIError(503, "service_start_failed") from None
             return self.service(name)
 
-    def close(self):
-        # Only process groups created by this server; never adopt/kill a port's occupant.
-        for process in self.processes.values():
-            if process.poll() is None:
+    def stop_owned(self, name):
+        # Called under service_lock. Group ownership survives an exited/reaped leader.
+        group = self.process_groups.get(name)
+        process = self.processes.get(name)
+        if group is not None:
+            try:
+                os.killpg(group, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                # wait() only waits for the leader, not its surviving descendants.
                 try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    process.wait(timeout=3)
+                    os.killpg(group, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait(timeout=3)
+            process.wait(timeout=3)
+            del self.process_groups[name]
+            del self.processes[name]
+
+    def close(self):
+        # Never adopt/kill a port's occupant. A concurrent start cannot escape cleanup.
+        with self.service_lock:
+            self.closing = True
+            for name in list(self.process_groups):
+                self.stop_owned(name)
+
+
+class DocsHandler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        hosts = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+        if self.headers.get_all("Host", []) not in ([host] for host in hosts):
+            return self.send_error(403)
+        origins = self.headers.get_all("Origin", [])
+        allowed_origins = {ORIGIN, *(f"http://{host}" for host in hosts)}
+        if origins and (len(origins) != 1 or origins[0] not in allowed_origins):
+            return self.send_error(403)
+        filename = "index.html" if self.path == "/" else self.path.removeprefix("/")
+        try:
+            artifact = docs_artifact(self.server.root, filename)
+        except OSError:
+            return self.send_error(404)
+        with artifact:
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", DOCS_FILES[filename])
+                self.send_header("Content-Length", str(os.fstat(artifact.fileno()).st_size))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                shutil.copyfileobj(artifact, self.wfile)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+
+
+class DocsServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, root=ROOT):
+        if address[0] != "127.0.0.1":
+            raise ValueError("Only 127.0.0.1 binding is supported")
+        self.root = Path(root).resolve()
+        super().__init__(address, DocsHandler)
 
 
 class Server(ThreadingHTTPServer):
@@ -442,7 +545,18 @@ def main():
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--label", default="saved local snapshot")
     parser.add_argument("--dagster-runtime-db", type=Path)
+    parser.add_argument("--serve-docs", action="store_true",
+                        help="Serve only existing dbt docs UI artifacts on loopback (no API)")
     args = parser.parse_args()
+    if args.serve_docs:
+        if missing_docs(ROOT):
+            parser.error("Existing regular index.html, manifest.json and catalog.json required")
+        with DocsServer(("127.0.0.1", args.port)) as server:
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+        return
     evidence = Evidence(snapshot=args.snapshot, manifest=args.manifest, label=args.label,
                         runtime_db=args.dagster_runtime_db,
                         lightdash_url=os.getenv("EVIDENCE_LIGHTDASH_URL", ""),

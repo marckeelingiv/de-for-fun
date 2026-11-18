@@ -1,3 +1,5 @@
+# Historical rollback manifest only. Serving uses rustfs.yaml and a NEW PVC.
+# Do not apply alongside RustFS: both declare the compatibility Service minio.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

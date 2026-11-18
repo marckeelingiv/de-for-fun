@@ -10,7 +10,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 CONTEXT = "k3d-sandbox"
 OWNER = "de-for-fun-serving"
-FILES = ("duckdb-storage", "postgres", "minio", "trino", "lightdash")
+FILES = ("duckdb-storage", "postgres", "rustfs", "trino", "lightdash")
 KEYS = {"POSTGRES_PASSWORD", "PGCONNECTIONURI", "LIGHTDASH_SECRET",
         "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"}
 
@@ -133,7 +133,7 @@ def deploy(kubeconfig, dry_run=False):
             args.append("--dry-run=server")
         kubectl(kubeconfig, *args)
     if not dry_run:
-        for name in ("postgres", "minio", "trino", "lightdash"):
+        for name in ("postgres", "rustfs", "trino", "lightdash"):
             kubectl(kubeconfig, "rollout", "status", f"deployment/{name}", "--timeout=600s")
         kubectl(kubeconfig, "get", "pods,svc,pvc", "-o", "wide")
     print("Serving manifests checked" if dry_run else "Serving stack ready; no warehouse bootstrap run")

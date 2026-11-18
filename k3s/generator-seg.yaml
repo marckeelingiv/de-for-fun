@@ -45,9 +45,15 @@ spec:
             - name: MINIO_ENDPOINT
               value: "http://minio:9000"
             - name: MINIO_ACCESS_KEY
-              value: "minioadmin"
+              valueFrom:
+                secretKeyRef:
+                  name: serving-credentials
+                  key: MINIO_ROOT_USER
             - name: MINIO_SECRET_KEY
-              value: "minioadmin"
+              valueFrom:
+                secretKeyRef:
+                  name: serving-credentials
+                  key: MINIO_ROOT_PASSWORD
             - name: GENERATOR_RATE_ROWS_PER_SEC
               value: "500"
             - name: GENERATOR_BATCH_INTERVAL_SEC

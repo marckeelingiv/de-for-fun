@@ -54,10 +54,10 @@ spec:
         app: trino
     spec:
       initContainers:
-        - name: wait-for-minio
+        - name: wait-for-s3
           image: rancher/mirrored-library-busybox:1.36.1
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "until nc -z minio 9000; do echo waiting for minio; sleep 2; done"]
+          command: ["sh", "-c", "for attempt in $(seq 1 150); do wget -q -O /dev/null http://minio:9000/health/ready && exit 0; sleep 2; done; echo S3 readiness timed out >&2; exit 1"]
         - name: prepare-trino-data
           image: rancher/mirrored-library-busybox:1.36.1
           imagePullPolicy: IfNotPresent

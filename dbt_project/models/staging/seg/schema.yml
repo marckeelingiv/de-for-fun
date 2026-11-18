@@ -5,22 +5,66 @@ models:
     description: "Staged SEG fan ping telemetry with derived zone and dwell-time classification columns."
     columns:
       - name: tenant_id
+        description: "SEG tenant identifier copied from base; not a row-level access-control policy."
         tests: [not_null]
       - name: device_id
+        description: "Source device identifier; repeated pings are retained."
         tests: [not_null]
       - name: beacon_id
+        description: "Source beacon identifier used to derive zone from its prefix."
         tests: [not_null]
       - name: timestamp
+        description: "Fan ping event timestamp copied from base without timezone normalization."
         tests: [not_null]
+      - name: x_coord
+        description: "Source horizontal arena coordinate; demo scale 0–100, not longitude."
+      - name: y_coord
+        description: "Source vertical arena coordinate; demo scale 0–100, not latitude."
+      - name: estimated_dwell_time
+        description: "Source estimated dwell value; physical unit is not declared in the source schema."
+      - name: year
+        description: "Event year derived in base."
+      - name: month
+        description: "Event month derived in base."
+      - name: hour
+        description: "Hour extracted from event timestamp, 0–23; not a date/hour key."
+      - name: day_of_week
+        description: "Adapter-native extract(dow) from event timestamp; weekday numbering is adapter-dependent."
+      - name: zone
+        description: "Beacon prefix classification: food_court, entrance, section, vip, merch, concourse; otherwise unknown."
+      - name: is_high_dwell
+        description: "True when estimated_dwell_time >= 300; NULL input yields NULL."
 
   - name: stg_pos_transactions
     description: "Staged SEG POS transactions with derived price tier and peak window classification."
     columns:
       - name: tenant_id
+        description: "SEG tenant identifier copied from base; not a row-level access-control policy."
         tests: [not_null]
       - name: transaction_id
+        description: "Source transaction identifier; existing unique test checks this column globally, not a composite tenant key."
         tests: [not_null, unique]
       - name: vendor_id
+        description: "Source vendor identifier; no beacon/zone mapping is performed."
         tests: [not_null]
       - name: amount
+        description: "Source double transaction amount; currency and tax treatment are not declared."
         tests: [not_null]
+      - name: timestamp
+        description: "POS event timestamp copied from base without timezone normalization."
+      - name: item_id
+        description: "Source item identifier."
+      - name: payment_method
+        description: "Source payment method category, not payment credentials."
+      - name: year
+        description: "Event year derived in base."
+      - name: month
+        description: "Event month derived in base."
+      - name: hour
+        description: "Hour extracted from event timestamp, 0–23; not a date/hour key."
+      - name: day_of_week
+        description: "Adapter-native extract(dow) from event timestamp; weekday numbering is adapter-dependent."
+      - name: price_tier
+        description: "Amount classification: <10 budget, <30 standard, <60 premium, otherwise luxury (including NULL)."
+      - name: is_peak_window
+        description: "True when event hour is 18 or 21; NULL timestamp yields NULL."

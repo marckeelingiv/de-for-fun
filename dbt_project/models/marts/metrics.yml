@@ -2,35 +2,35 @@ version: 2
 
 metrics:
   - name: total_revenue
-    description: "Total revenue across all POS transactions"
+    description: "Sum of stored POS mart total_revenue; currency is undeclared, date_day is a minimum-date label, and incremental history limitations remain."
     label: Total Revenue
     type: simple
     type_params:
       measure: total_revenue
 
   - name: average_dwell_time
-    description: "Average dwell time in arena zones"
+    description: "Unweighted average of stored tenant/zone/beacon/hour avg_dwell_time values; not a ping-weighted mean. Source physical unit is undeclared."
     label: Average Dwell Time
     type: simple
     type_params:
       measure: avg_dwell_time
 
   - name: arena_bottleneck_ratio
-    description: "Bottleneck ratio measuring high-dwell pings as a proportion of total pings"
+    description: "Unweighted average of stored high-dwell/ping ratios; not a ratio of ping sums. High dwell means estimated_dwell_time >= 300."
     label: Arena Bottleneck Ratio
     type: simple
     type_params:
       measure: bottleneck_ratio
 
   - name: transaction_count
-    description: "Total number of POS transactions"
+    description: "Sum of stored mart transaction_count values, not a count of mart rows; incremental historical completeness is not guaranteed."
     label: Transaction Count
     type: simple
     type_params:
       measure: transaction_count
 
   - name: sales_velocity
-    description: "Average revenue per transaction"
+    description: "Ratio of stored revenue and transaction-count sums; NULL for a zero denominator. Currency is not declared."
     label: Sales Velocity (Revenue per Transaction)
     type: derived
     type_params:
@@ -40,21 +40,21 @@ metrics:
         - name: transaction_count
 
   - name: merchant_sentiment_score
-    description: "Average sentiment score across merchant interactions"
+    description: "Unweighted average of stored tenant/merchant sentiment_score (rounded to two decimals and zero-coalesced); not an interaction-weighted average or raw avg_sentiment."
     label: Merchant Sentiment Score
     type: simple
     type_params:
       measure: avg_sentiment
 
   - name: ai_sla_compliance
-    description: "AI service SLA compliance rate"
+    description: "Unweighted average of stored tenant compliance rates, not a fleet ratio of counts. Demo met threshold is latency_ms <= 500, not a documented contractual SLO."
     label: AI SLA Compliance Rate
     type: simple
     type_params:
       measure: sla_compliance_rate
 
   - name: ai_token_consumption
-    description: "Total AI tokens consumed"
+    description: "Sum of stored tenant total_tokens_consumed, including telemetry without matched interactions; incremental history limitations remain."
     label: AI Token Consumption
     type: simple
     type_params:

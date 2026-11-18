@@ -110,7 +110,7 @@ class LightdashCompatibilityTests(unittest.TestCase):
                              "date")
             for column in columns.values():
                 self.assertIn(column["config"]["meta"]["dimension"]["type"],
-                              {"string", "number", "date"})
+                              {"string", "number", "date", "timestamp", "boolean"})
 
     def test_derived_contract_is_ratio_of_aggregate_sums(self):
         metrics = self.models["mtt_dynamic_pricing"]["config"]["meta"]["metrics"]

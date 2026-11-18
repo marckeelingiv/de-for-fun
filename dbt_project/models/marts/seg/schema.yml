@@ -2,7 +2,12 @@ version: 2
 
 models:
   - name: mtt_arena_bottlenecks
-    description: "Arena congestion analysis by tenant, zone, beacon, and hour. Identifies bottleneck ratios and congestion levels."
+    description: >
+      Fan-ping aggregates grouped by tenant, zone, beacon and hour, NOT calendar
+      date. date_day labels the minimum input date. Native averages are unweighted
+      over stored rows. Incremental runs use a global event-time watermark and
+      batch-only aggregate replacement; late arrivals and historical accumulation
+      are not guaranteed. See docs/dbt-metadata-audit.md.
     config:
       meta:
         metrics:
@@ -18,48 +23,96 @@ models:
             description: "Unweighted average of bottleneck_ratio at the stored mart-row grain (tenant, zone, beacon, hour); not a ratio of ping sums."
     columns:
       - name: tenant_id
+        description: "SEG tenant grouping key; not a row-level access-control policy."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: zone
+        description: "Staging beacon-prefix zone classification."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: beacon_id
+        description: "Beacon grouping key; not unique without tenant, zone and hour."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: bottleneck_ratio
+        description: "high_dwell_count / ping_count in the processed group; high dwell means estimated_dwell_time >= 300."
         config:
           meta:
             dimension:
               type: number
         tests: [not_null]
       - name: congestion_level
+        description: "Ratio classification: >=0.5 critical, >=0.3 high, >=0.15 moderate, otherwise low."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: avg_dwell_time
+        description: "Average non-null estimated_dwell_time in the processed group; source physical unit is not declared."
         config:
           meta:
             dimension:
               type: number
       - name: date_day
+        description: "Date of minimum processed ping timestamp; label only, not a calendar-date grouping key."
         config:
           meta:
             dimension:
               type: date
+      - name: hour
+        description: "Event hour grouping key, 0–23; the same hour across dates can collapse into one group."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: ping_count
+        description: "Number of processed ping rows, including repeated devices; not a count of people."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: unique_devices
+        description: "Distinct non-null device identifiers within this processed group; not additive across groups."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: max_dwell_time
+        description: "Maximum non-null estimated_dwell_time in the processed group; source physical unit is not declared."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: high_dwell_count
+        description: "Processed pings with estimated_dwell_time >= 300; false/NULL classifications contribute zero."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: latest_timestamp
+        description: "Maximum processed ping event timestamp; global max across mart rows is the next incremental watermark, not build time."
+        config:
+          meta:
+            dimension:
+              type: timestamp
 
   - name: mtt_dynamic_pricing
-    description: "POS transaction analysis for dynamic pricing by tenant, vendor, item, and hour. Includes demand index and revenue ranking."
+    description: >
+      POS aggregates grouped by tenant, vendor, item and hour, NOT calendar date.
+      date_day labels the minimum input date; no prices are changed by this model.
+      Demand baseline spans all processed groups, including other tenants.
+      Incremental runs use a global event-time watermark and batch-only aggregate
+      replacement, not complete historical recomputation. See docs/dbt-metadata-audit.md.
     config:
       meta:
         metrics:
@@ -80,36 +133,90 @@ models:
             description: "Ratio of revenue and transaction sums at the stored mart-row grain (tenant, vendor, item, hour); NULL when the aggregate denominator is zero."
     columns:
       - name: tenant_id
+        description: "SEG tenant grouping key; demand_index's baseline is not tenant-partitioned."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: vendor_id
+        description: "Vendor grouping key and revenue_rank partition with tenant_id."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: item_id
+        description: "Item grouping key; no fan/beacon attribution is performed."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: total_revenue
+        description: "Sum of non-null transaction amounts in the processed group; source currency/tax treatment is not declared."
         config:
           meta:
             dimension:
               type: number
         tests: [not_null]
       - name: transaction_count
+        description: "Count of processed POS rows, not mart rows; base/staging do not deduplicate."
         config:
           meta:
             dimension:
               type: number
       - name: date_day
+        description: "Date of minimum processed POS timestamp; label only, not a calendar-date grouping key."
         config:
           meta:
             dimension:
               type: date
+      - name: hour
+        description: "Event hour grouping key, 0–23; the same hour across dates can collapse into one group."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: avg_price
+        description: "Average non-null transaction amount in the processed group, not a changed or recommended price."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: min_price
+        description: "Minimum non-null transaction amount in the processed group."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: max_price
+        description: "Maximum non-null transaction amount in the processed group."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: demand_index
+        description: "Group transaction_count divided by average count across ALL processed groups/tenants; NULL when baseline is zero."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: is_peak_window
+        description: "True when grouped event hour is 18 or 21."
+        config:
+          meta:
+            dimension:
+              type: boolean
+      - name: revenue_rank
+        description: "Descending rank of group total_revenue within tenant/vendor; ties share rank and leave gaps. Recomputed over processed groups only."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: latest_timestamp
+        description: "Maximum processed POS event timestamp; global max across mart rows is the next incremental watermark, not build time."
+        config:
+          meta:
+            dimension:
+              type: timestamp

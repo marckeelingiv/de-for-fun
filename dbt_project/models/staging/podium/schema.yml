@@ -5,23 +5,70 @@ models:
     description: "Staged Podium merchant/customer interaction events with derived time and channel classification columns."
     columns:
       - name: tenant_id
+        description: "Podium interaction tenant; required with interaction_id for same-tenant attribution."
         tests: [not_null]
       - name: interaction_id
         description: "Unique within tenant; composite uniqueness checked by assert_interaction_enrichment_input_keys."
         tests: [not_null]
       - name: merchant_id
+        description: "Merchant attribution copied from interaction input."
         tests: [not_null]
       - name: timestamp
+        description: "Interaction event time, not AI execution or ingestion time."
         tests: [not_null]
+      - name: customer_id
+        description: "Source customer identifier; no identity resolution is performed."
+      - name: channel
+        description: "Source communication channel; demo values SMS and Web."
+      - name: direction
+        description: "Source communication direction; demo values Inbound and Outbound."
+      - name: year
+        description: "Interaction event year derived in base."
+      - name: month
+        description: "Interaction event month derived in base."
+      - name: hour
+        description: "Hour extracted from interaction timestamp, 0–23."
+      - name: day_of_week
+        description: "Adapter-native extract(dow) from event timestamp; weekday numbering is adapter-dependent."
+      - name: is_business_hours
+        description: "True for event hours 9 through 17 inclusive; no weekday, holiday or timezone rule."
+      - name: is_inbound
+        description: "Case-sensitive direction = 'Inbound'; NULL direction yields NULL."
+      - name: is_sms
+        description: "Case-sensitive channel = 'SMS'; NULL channel yields NULL."
 
   - name: stg_ai_telemetry
     description: "Staged Podium AI telemetry with derived token totals, SLA status, and sentiment categorization."
     columns:
       - name: tenant_id
+        description: "Podium telemetry tenant; generator chooses independently of interaction tenant."
         tests: [not_null]
       - name: interaction_id
+        description: "Interaction reference paired with tenant_id; composite uniqueness checked by assert_interaction_enrichment_input_keys."
         tests: [not_null]
       - name: total_tokens
+        description: "prompt_tokens + completion_tokens per telemetry row; NULL if either input is NULL."
         tests: [not_null]
       - name: sla_status
+        description: "Latency classification: <=500 ms met, <=2000 ms warning, otherwise breached (including NULL latency)."
         tests: [not_null]
+      - name: timestamp
+        description: "Telemetry event time, not necessarily interaction event time."
+      - name: prompt_tokens
+        description: "Unmodified prompt token count."
+      - name: completion_tokens
+        description: "Unmodified completion token count."
+      - name: sentiment_score
+        description: "Unmodified source AI sentiment value; demo range [-1, 1] is not enforced here."
+      - name: latency_ms
+        description: "Unmodified AI latency in milliseconds."
+      - name: year
+        description: "Telemetry event year derived in base."
+      - name: month
+        description: "Telemetry event month derived in base."
+      - name: sentiment_category
+        description: "Score classification: >=0.5 positive, >=0 neutral, >=-0.5 negative, otherwise very_negative (including NULL)."
+      - name: hour
+        description: "Hour extracted from telemetry timestamp, 0–23."
+      - name: day_of_week
+        description: "Adapter-native extract(dow) from event timestamp; weekday numbering is adapter-dependent."

@@ -1,0 +1,107 @@
+version: 2
+
+models:
+  - name: base_fan_pings
+    description: >
+      Typed copy of raw_arena.fan_pings with event-derived year/month.
+      Preserves source rows without deduplication; generated_at may be unknown
+      in historical demo inputs. See docs/dbt-metadata-audit.md.
+    columns:
+      - name: timestamp
+        description: "Fan ping event timestamp; no timezone normalization is performed."
+      - name: device_id
+        description: "Source device identifier; repeated pings per device are expected."
+      - name: beacon_id
+        description: "Source arena beacon identifier."
+      - name: x_coord
+        description: "Source horizontal arena coordinate; demo generator uses a 0–100 scale, not geographic longitude."
+      - name: y_coord
+        description: "Source vertical arena coordinate; demo generator uses a 0–100 scale, not geographic latitude."
+      - name: estimated_dwell_time
+        description: "Source estimated dwell value used by staging's >= 300 threshold; physical unit is not declared in the source schema."
+      - name: tenant_id
+        description: "SEG tenant identifier; no row-level access control is implemented by this column."
+      - name: year
+        description: "Integer year extracted from event timestamp, not generated_at."
+      - name: month
+        description: "Integer month extracted from event timestamp, not generated_at."
+      - name: generated_at
+        description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."
+
+  - name: base_pos_transactions
+    description: >
+      Typed copy of raw_arena.pos_transactions with event-derived year/month.
+      No deduplication, currency conversion or price adjustment is performed.
+    columns:
+      - name: timestamp
+        description: "POS event timestamp; no timezone normalization is performed."
+      - name: transaction_id
+        description: "Source transaction identifier; base SQL does not enforce uniqueness."
+      - name: vendor_id
+        description: "Source vendor identifier; no vendor-to-beacon mapping is supplied."
+      - name: item_id
+        description: "Source item identifier."
+      - name: amount
+        description: "Source transaction amount cast to double; currency and tax treatment are not declared."
+      - name: payment_method
+        description: "Source payment method category; not payment credentials."
+      - name: tenant_id
+        description: "SEG tenant identifier; no row-level access control is implemented by this column."
+      - name: year
+        description: "Integer year extracted from event timestamp, not generated_at."
+      - name: month
+        description: "Integer month extracted from event timestamp, not generated_at."
+      - name: generated_at
+        description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."
+
+  - name: base_interaction_events
+    description: >
+      Typed copy of raw_podium.interaction_events with event-derived year/month.
+      No deduplication or AI attribution is performed.
+    columns:
+      - name: timestamp
+        description: "Interaction event timestamp; no timezone normalization is performed."
+      - name: interaction_id
+        description: "Interaction identifier used together with tenant_id for AI attribution; no base uniqueness enforcement."
+      - name: merchant_id
+        description: "Source merchant identifier; attribution originates in interactions."
+      - name: customer_id
+        description: "Source customer identifier; no identity resolution is performed."
+      - name: channel
+        description: "Source communication channel; demo generator emits SMS or Web."
+      - name: direction
+        description: "Source communication direction; demo generator emits Inbound or Outbound."
+      - name: tenant_id
+        description: "Podium tenant identifier; must participate in interaction joins, not an access-control guarantee."
+      - name: year
+        description: "Integer year extracted from event timestamp, not generated_at."
+      - name: month
+        description: "Integer month extracted from event timestamp, not generated_at."
+      - name: generated_at
+        description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."
+
+  - name: base_ai_telemetry
+    description: >
+      Typed copy of raw_podium.ai_telemetry with event-derived year/month.
+      Retains telemetry without requiring a matching interaction; no deduplication.
+    columns:
+      - name: timestamp
+        description: "AI telemetry event timestamp, not necessarily the interaction event timestamp."
+      - name: interaction_id
+        description: "Interaction reference used together with tenant_id; a same-tenant interaction match is not guaranteed."
+      - name: prompt_tokens
+        description: "Source prompt token count."
+      - name: completion_tokens
+        description: "Source completion token count."
+      - name: sentiment_score
+        description: "Source AI sentiment value; demo generator clamps to [-1, 1], not an enforced dbt range constraint."
+      - name: latency_ms
+        description: "Source AI latency in milliseconds."
+      - name: tenant_id
+        description: "Podium telemetry tenant identifier; generator chooses it independently of interaction tenant."
+      - name: year
+        description: "Integer year extracted from telemetry timestamp, not generated_at."
+      - name: month
+        description: "Integer month extracted from telemetry timestamp, not generated_at."
+      - name: generated_at
+        description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."

@@ -2,9 +2,13 @@ version: 2
 
 models:
   - name: time_spine_daily
-    description: "Daily time spine for the dbt semantic layer."
+    description: >
+      Fixed daily semantic-layer spine for 2025-01-01 through 2025-12-31 inclusive,
+      with no tenant key or SQL dependencies. Does not cover the historical 2024
+      Podium demo input; its existence does not make the marts daily-grained.
     time_spine:
       standard_granularity_column: date_day
     columns:
       - name: date_day
+        description: "One calendar date in the fixed inclusive 2025 range; no dynamic extension to source date ranges."
         granularity: day

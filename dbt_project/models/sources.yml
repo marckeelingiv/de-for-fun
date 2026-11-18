@@ -10,39 +10,55 @@ sources:
         description: Fan/device location pings from arena beacon telemetry.
         columns:
           - name: tenant_id
+            description: "SEG tenant identifier; demo generator uses seg_001, seg_002 and seg_003. Not an access-control policy."
             data_type: varchar
           - name: timestamp
+            description: "Fan ping event timestamp; source schema does not declare a timezone."
             data_type: timestamp
           - name: device_id
+            description: "Device identifier; multiple location pings can share a device."
             data_type: varchar
           - name: beacon_id
+            description: "Arena beacon identifier; prefixes drive staging zone classification."
             data_type: varchar
           - name: x_coord
+            description: "Horizontal arena coordinate; demo scale is 0–100, not geographic longitude."
             data_type: double
           - name: y_coord
+            description: "Vertical arena coordinate; demo scale is 0–100, not geographic latitude."
             data_type: double
           - name: estimated_dwell_time
+            description: "Estimated dwell value; physical unit is not declared in the source schema."
             data_type: integer
           - name: generated_at
+            description: "Generator batch creation timestamp, not ingestion time. May be typed NULL for historical inputs with unknown provenance."
             data_type: timestamp
       - name: pos_transactions
         description: Point-of-sale transaction events from arena vendors.
         columns:
           - name: tenant_id
+            description: "SEG tenant identifier; demo generator uses seg_001, seg_002 and seg_003. Not an access-control policy."
             data_type: varchar
           - name: timestamp
+            description: "POS transaction event timestamp; source schema does not declare a timezone."
             data_type: timestamp
           - name: transaction_id
+            description: "Source transaction identifier; no source uniqueness constraint is declared."
             data_type: varchar
           - name: vendor_id
+            description: "Arena vendor identifier; no mapping to fan-ping beacons is supplied."
             data_type: varchar
           - name: item_id
+            description: "Item identifier within the generated vendor/item catalog."
             data_type: varchar
           - name: amount
+            description: "Transaction amount; currency and tax treatment are not declared by the schema."
             data_type: double
           - name: payment_method
+            description: "Payment category; demo values are credit_card, mobile_pay and cash, not payment credentials."
             data_type: varchar
           - name: generated_at
+            description: "Generator batch creation timestamp, not ingestion time. May be typed NULL for historical inputs with unknown provenance."
             data_type: timestamp
 
   - name: raw_podium
@@ -54,37 +70,53 @@ sources:
         description: Merchant/customer communication events.
         columns:
           - name: tenant_id
+            description: "Podium tenant identifier; demo generator uses podium_001, podium_002 and podium_003. Required in attribution joins."
             data_type: varchar
           - name: timestamp
+            description: "Interaction event timestamp; source schema does not declare a timezone."
             data_type: timestamp
           - name: interaction_id
+            description: "Interaction key component together with tenant_id; not a globally enforced source key."
             data_type: varchar
           - name: merchant_id
+            description: "Merchant identifier supplying downstream merchant attribution."
             data_type: varchar
           - name: customer_id
+            description: "Customer identifier; generated UUID in the demo, not a verified real-world identity."
             data_type: varchar
           - name: channel
+            description: "Communication channel; demo generator emits SMS or Web."
             data_type: varchar
           - name: direction
+            description: "Communication direction; demo generator emits Inbound or Outbound."
             data_type: varchar
           - name: generated_at
+            description: "Generator batch creation timestamp, not ingestion time. May be typed NULL for historical inputs with unknown provenance."
             data_type: timestamp
       - name: ai_telemetry
         description: AI conversation token, latency, and sentiment telemetry.
         columns:
           - name: tenant_id
+            description: "Podium telemetry tenant identifier; generated independently of interaction tenant, so same-tenant matches are not guaranteed."
             data_type: varchar
           - name: timestamp
+            description: "AI telemetry event timestamp; not necessarily the referenced interaction timestamp."
             data_type: timestamp
           - name: interaction_id
+            description: "Interaction reference requiring tenant_id in joins; unmatched telemetry is retained for fleet SLA."
             data_type: varchar
           - name: prompt_tokens
+            description: "Prompt token count supplied by telemetry."
             data_type: integer
           - name: completion_tokens
+            description: "Completion token count supplied by telemetry."
             data_type: integer
           - name: sentiment_score
+            description: "AI sentiment value; demo generator clamps to [-1, 1], not a declared source constraint."
             data_type: double
           - name: latency_ms
+            description: "AI latency in milliseconds."
             data_type: integer
           - name: generated_at
+            description: "Generator batch creation timestamp, not ingestion time. May be typed NULL for historical inputs with unknown provenance."
             data_type: timestamp

@@ -2,7 +2,14 @@ version: 2
 
 models:
   - name: mtt_merchant_sentiment
-    description: "Merchant sentiment analysis by tenant and merchant. Aggregates interaction volume, sentiment scores, and channel/direction ratios."
+    description: >
+      Interaction-led aggregates grouped by tenant and merchant, NOT date.
+      Same-tenant telemetry enrichment preserves unmatched interactions with NULL
+      sentiment and excludes orphan telemetry from merchant attribution. Input
+      composite-key tests must pass to avoid join fanout. date_day is a minimum
+      event-date label. Incremental global watermark/batch replacement can miss
+      late enrichment or replace history. Native sentiment metric averages rounded,
+      zero-coalesced merchant scores without interaction weighting.
     config:
       meta:
         metrics:
@@ -13,37 +20,96 @@ models:
             description: "Unweighted average of rounded/coalesced sentiment_score at the stored mart-row grain (tenant, merchant); not raw avg_sentiment or interaction-weighted."
     columns:
       - name: tenant_id
+        description: "Podium tenant grouping key; same-tenant attribution is not a row-level access-control policy."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: merchant_id
+        description: "Interaction-supplied merchant grouping key, not telemetry-supplied attribution."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: interaction_count
+        description: "Count of processed enriched interaction rows, including unmatched interactions; requires passing input-key tests to avoid fanout."
         config:
           meta:
             dimension:
               type: number
         tests: [not_null]
       - name: sentiment_score
+        description: "avg(sentiment_score) rounded to two decimals and coalesced to 0.0; zero may mean no scored match, not measured neutral sentiment."
         config:
           meta:
             dimension:
               type: number
         tests: [not_null]
       - name: date_day
+        description: "Date of minimum processed interaction timestamp; label only, not a daily grouping key."
         config:
           meta:
             dimension:
               type: date
+      - name: latest_timestamp
+        description: "Maximum processed interaction event timestamp; global max across mart rows is the incremental watermark, not AI arrival/build time."
+        config:
+          meta:
+            dimension:
+              type: timestamp
+      - name: ai_interaction_count
+        description: "Count of non-null same-tenant matched sentiment scores, NOT all AI executions or all telemetry rows."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: avg_sentiment
+        description: "Unrounded average of non-null matched sentiment scores; NULL when no scores match."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: positive_sentiment_count
+        description: "Processed enriched rows with matched sentiment_score >= 0.5; NULL scores are excluded."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: negative_sentiment_count
+        description: "Processed enriched rows with matched sentiment_score < 0.0; NULL scores are excluded."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: sentiment_ratio
+        description: "Positive-score row count / non-null matched-score count; NULL when no scored matches."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: inbound_ratio
+        description: "Rows classified direction = 'Inbound' / all processed interaction rows; NULL flags remain in denominator."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: sms_ratio
+        description: "Rows classified channel = 'SMS' / all processed interaction rows; NULL flags remain in denominator."
+        config:
+          meta:
+            dimension:
+              type: number
 
   - name: mtt_ai_slas
-    description: "AI service SLA analysis by tenant. Includes latency percentiles (p50/p95/p99), token consumption, and SLA compliance rate."
+    description: >
+      Telemetry aggregates grouped by tenant, NOT date, including telemetry with
+      no matching interaction. date_day is a minimum telemetry-date label.
+      SLA status uses demo latency thresholds, not a documented contractual SLO.
+      Incremental global watermark/batch replacement does not guarantee historical
+      accumulation or late-arrival accuracy. Native compliance is an unweighted
+      mean of tenant rates; averaged tenant percentiles are not fleet percentiles.
     config:
       meta:
         metrics:
@@ -59,30 +125,95 @@ models:
             description: "Sum of total_tokens_consumed at the stored mart-row grain (tenant)."
     columns:
       - name: tenant_id
+        description: "Podium telemetry tenant grouping key; no interaction match is required."
         config:
           meta:
             dimension:
               type: string
         tests: [not_null]
       - name: telemetry_count
+        description: "Count of processed telemetry rows, including orphans; not a merchant interaction count."
         config:
           meta:
             dimension:
               type: number
         tests: [not_null]
       - name: sla_compliance_rate
+        description: "sla_met_count / telemetry_count; met means latency_ms <= 500. NULL latency is classified breached and remains in denominator."
         config:
           meta:
             dimension:
               type: number
         tests: [not_null]
       - name: total_tokens_consumed
+        description: "Sum of per-row prompt_tokens + completion_tokens; rows with either token count NULL do not contribute to this sum."
         config:
           meta:
             dimension:
               type: number
       - name: date_day
+        description: "Date of minimum processed telemetry timestamp; label only, not a daily grouping key."
         config:
           meta:
             dimension:
               type: date
+      - name: latest_timestamp
+        description: "Maximum processed telemetry event timestamp; global max across mart rows is the next incremental watermark, not build time."
+        config:
+          meta:
+            dimension:
+              type: timestamp
+      - name: total_prompt_tokens
+        description: "Sum of non-null prompt token counts in processed telemetry."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: total_completion_tokens
+        description: "Sum of non-null completion token counts in processed telemetry."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: avg_latency_ms
+        description: "Average non-null latency in milliseconds over processed telemetry."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: p50_latency
+        description: "50th percentile of processed non-null latency_ms; approximate in Trino, continuous quantile in DuckDB. Not additive across tenants."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: p95_latency
+        description: "95th percentile of processed non-null latency_ms; approximate in Trino, continuous quantile in DuckDB. Not additive across tenants."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: p99_latency
+        description: "99th percentile of processed non-null latency_ms; approximate in Trino, continuous quantile in DuckDB. Not additive across tenants."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: sla_met_count
+        description: "Processed telemetry classified met: latency_ms <= 500."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: sla_warning_count
+        description: "Processed telemetry classified warning: latency_ms > 500 and <= 2000."
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: sla_breached_count
+        description: "Processed telemetry classified breached: latency_ms > 2000 or NULL under the staging CASE expression."
+        config:
+          meta:
+            dimension:
+              type: number

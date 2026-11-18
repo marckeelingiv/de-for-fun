@@ -2,7 +2,7 @@ version: 2
 
 semantic_models:
   - name: arena_bottlenecks
-    description: "Arena congestion analysis by tenant, zone, beacon, and hour."
+    description: "Stored tenant/zone/beacon/hour aggregates; date_day is a minimum-date label, not daily grain. Declared primary beacon entity is not the full row key. Average measures are unweighted across stored rows."
     model: ref('mtt_arena_bottlenecks')
     defaults:
       agg_time_dimension: date_day
@@ -41,7 +41,7 @@ semantic_models:
         expr: bottleneck_ratio
 
   - name: dynamic_pricing
-    description: "POS transaction analysis for dynamic pricing by tenant, vendor, item, and hour."
+    description: "Stored tenant/vendor/item/hour aggregates; date_day is a minimum-date label, not daily grain. Declared primary vendor entity is not the full row key. No prices are changed."
     model: ref('mtt_dynamic_pricing')
     defaults:
       agg_time_dimension: date_day
@@ -77,7 +77,7 @@ semantic_models:
         expr: demand_index
 
   - name: merchant_sentiment
-    description: "Merchant sentiment analysis by tenant and merchant."
+    description: "Stored tenant/merchant aggregates from same-tenant interaction enrichment; date_day is a minimum-date label. Declared primary merchant entity omits tenant. Average sentiment uses rounded/zero-coalesced stored sentiment_score, not raw avg_sentiment."
     model: ref('mtt_merchant_sentiment')
     defaults:
       agg_time_dimension: date_day
@@ -112,7 +112,7 @@ semantic_models:
         expr: sentiment_ratio
 
   - name: ai_slas
-    description: "AI service SLA analysis by tenant including latency percentiles and compliance."
+    description: "Stored tenant telemetry aggregates including interaction orphans; date_day is a minimum-date label. Rates/latencies/percentiles are averaged unweighted across tenants; averaged tenant percentiles are not fleet percentiles."
     model: ref('mtt_ai_slas')
     defaults:
       agg_time_dimension: date_day

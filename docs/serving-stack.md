@@ -5,12 +5,39 @@ warehouse. No data ingestion, bucket initialization, schema registration, dbt
 build, project creation, chart upload or schedule activation is performed.
 Service startup does run Lightdash's own metadata-database migrations.
 
-## Current distribution blocker (2026-11-17)
+## S3 provider: RustFS (approved local replacement, 2026-11-17)
 
-The declared `minio/minio:RELEASE.2024-07-16T23-46-41Z` pull currently fails
+Serving uses the official
+`rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a`.
+This pins content and upstream build provenance, **not a verified publisher
+signature or vulnerability certification**. Monitor security releases and retest
+upgrades; single-node local HTTP is not production/HA.
+
+`k3s/rustfs.yaml` creates Deployment `rustfs` and a **new `rustfs-pvc`**.
+Never mount, rename, reformat or reuse `minio-pvc` in RustFS. On an existing
+installation, inspect the old blocked Deployment and scale only `deployment/minio`
+to zero with the dedicated kubeconfig/context. Keep its Deployment and PVC for
+rollback; do not inspect or modify old storage. Never reapply historical
+`k3s/minio.yaml`: it would reroute the compatibility Service back to MinIO.
+No data migration is implicit; copying real objects requires separate approval.
+
+ClusterIP `minio:9000` remains the **S3 client compatibility interface**, selecting
+only `app=rustfs`, with no console port. Legacy `MINIO_*` variables and the MinIO
+Python SDK remain valid S3 clients. Server configuration uses native `RUSTFS_*`
+variables and the existing Secret key references. No default server credentials
+or `mc admin` commands are used. Console is disabled; logging uses stdout/stderr.
+The new volume uses UID/GID/fsGroup 10001. A bounded root init changes only its
+root directory to 10001:10001/mode 0700 because local-path hostPath provisioning
+does not enforce fsGroup. It never mounts the old PVC or recursively chowns.
+Startup/readiness use `/health/ready`;
+`/health/live` is liveness only.
+
+### Historical MinIO distribution blocker (superseded for serving)
+
+The historical `minio/minio:RELEASE.2024-07-16T23-46-41Z` pull failed
 at Docker Hub with `insufficient_scope: authorization failed`. There is no exact
 cached local copy on the inspected daemon. The fresh cluster/PVCs are retained,
-but MinIO and dependent Trino are not ready; this is not a complete stack.
+and MinIO never became ready. RustFS now replaces that serving role.
 Anonymous manifest requests to the upstream-documented official alternative
 `quay.io/minio/minio:RELEASE.2024-07-16T23-46-41Z` also return HTTP 401 after
 the registry's public-token exchange. This is not evidence of a misspelled tag:
@@ -27,7 +54,7 @@ automatic mirror fallback. Do not interpret provenance as a security approval:
 the [2025-10-15 security release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z)
 documents a later privilege-escalation fix.
 
-Before any new bootstrap, verify availability of the exact declared images.
+Before attempting a historical MinIO rollback, verify the exact declared image.
 Do not select a newer image, silently change registries, supply guessed registry
 credentials, or replace the new cluster to fix image distribution. Restored
 access to the declared tag or a separately approved, provenance-verified source
@@ -66,7 +93,7 @@ after separately verifying local ownership; never print it.
 
 Cluster image is the installed k3d default made explicit:
 `rancher/k3s:v1.28.8-k3s1`. Lightdash remains **0.1575.0**, Trino **477**,
-Postgres **16-alpine**, MinIO **RELEASE.2024-07-16T23-46-41Z**, init BusyBox
+Postgres **16-alpine**, RustFS **1.0.6** (digest above), init BusyBox
 **1.36.1**. These are existing version choices, not a security/support claim;
 image digests must be recorded at runtime. The serving-only node does not mount
 the repository or expose workload host ports. Traefik/ServiceLB are disabled.
@@ -74,7 +101,7 @@ This intentionally does not provision the Dagster hostPath/full pipeline.
 
 ## Credentials and persistence
 
-First deployment generates independent high-entropy Postgres, MinIO and
+First deployment generates independent high-entropy Postgres, S3 and
 Lightdash keys in memory and sends one immutable Kubernetes Secret through
 stdin. No credentials are printed, passed in argv, written to source/files, or
 stored in a kubectl last-applied annotation. k3s secrets encryption is enabled.
@@ -83,7 +110,7 @@ deployments/PVCs or unexpected keys are a stop condition, not rotation approval.
 Kubeconfig gives administrative secret access: this remains a local development
 cluster, not a production security boundary.
 
-Postgres (2Gi), MinIO (5Gi), Trino data/metastore (2Gi), and the empty Lightdash
+Postgres (2Gi), RustFS (5Gi), Trino data/metastore (2Gi), and the empty Lightdash
 data mount (2Gi) use local-path PVCs. Recreate strategies avoid overlapping
 writers on updates. Trino data is owned by UID 1000, mode 0700, not world-writable.
 Data survives pod replacement, **not cluster/PVC deletion or disk loss**.
@@ -96,8 +123,13 @@ The shared manifests now require `serving-credentials`, use ClusterIP, and no
 longer embed weak development credentials. Legacy `make deploy`, `make trino`,
 `make trino-init`, `make up` and `scripts/dbt_trino.sh` are **not** this workflow:
 they can force restarts, map occupied/public ports or delete analytics data.
-Other pipeline clients still need separately approved credential wiring before
-use; their historical default passwords do not match this generated Secret.
+Pipeline manifests now share Secret references but are not deployed by these
+targets. Host-side clients must receive credentials privately in environment
+variables; their historical defaults do not match the Secret.
+`src/bootstrap_storage.py` uses S3 bucket exists/create calls through the MinIO
+SDK, not MinIO admin APIs. Serving does not run it or create `data-lakehouse`;
+bucket creation/ingestion remain separate operations. Do not run destructive
+`scripts/init_trino.sh` for readiness validation.
 
 ## Private access
 
@@ -135,3 +167,24 @@ complete account/login setup privately under separate approval. Do not invent
 credentials or create projects automatically. Actual warehouse data, approved
 project authentication, builds/queries, schema synchronization and content
 publication remain separate gates; see [../lightdash/README.md](../lightdash/README.md).
+
+## Bounded replacement acceptance
+
+With explicit fixture approval, use a unique synthetic-only S3 bucket and Hive
+schema, never `data-lakehouse`, `raw_arena`, `raw_podium` or `analytics`. Check:
+
+1. Native RustFS readiness reports `ready=true`, version 1.0.6, no degraded reasons.
+2. S3 bucket bootstrap/repeat, put/head/list/range/multipart/get.
+3. Upload a three-row synthetic Parquet file through the SDK. Register only that
+   external location and query it through actual Trino 477 (count 3, sum 60).
+4. Trino Parquet CTAS into the same isolated bucket (count 3, sum 120).
+5. Recreate RustFS and Trino pods, **not PVCs**; verify exact uploaded bytes,
+   both table queries and persisted file-metastore registration.
+6. Drop only the fixture tables/schema, delete only that fixture bucket's objects
+   and bucket, and confirm absence. Stop temporary storage forwards. Retain an
+   owned loopback 8081 forward only after readiness and an owner check.
+
+Do not turn this into ingestion, source migration, a dbt build, a saved-snapshot
+replacement, Lightdash schema/content publication or schedule activation.
+Successful synthetic reads/writes establish this local S3/Trino path only,
+not real-data correctness, HA, backup recovery or security certification.

@@ -16,18 +16,18 @@ kubectl apply -f k3s/duckdb-storage.yaml
 # Apply backing services first. On a fresh k3d cluster these image pulls can take
 # several minutes, so keep the rollout timeout longer than kubectl's default.
 kubectl apply -f k3s/postgres.yaml
-kubectl apply -f k3s/minio.yaml
+kubectl apply -f k3s/rustfs.yaml
 kubectl apply -f k3s/redpanda.yaml
 kubectl apply -f k3s/trino.yaml
 kubectl rollout restart deployment/trino
 
 echo "=== Waiting for backing services to be ready ==="
 wait_for_deployment postgres
-wait_for_deployment minio
+wait_for_deployment rustfs
 wait_for_deployment redpanda
 wait_for_deployment trino
 
-# Apply services that depend on Postgres, MinIO, and Redpanda.
+# Apply services that depend on Postgres, S3 (RustFS), and Redpanda.
 kubectl apply -f k3s/dagster.yaml
 kubectl apply -f k3s/lightdash.yaml
 
@@ -36,7 +36,7 @@ wait_for_deployment redpanda-console
 wait_for_deployment dagster
 wait_for_deployment lightdash
 
-echo "=== Bootstrapping MinIO Storage ==="
+echo "=== Bootstrapping S3 Storage (RustFS) ==="
 kubectl exec deployment/dagster -- sh -c 'cd /app && env MINIO_ENDPOINT=http://minio:9000 uv run python src/bootstrap_storage.py'
 
 echo "=== Creating Redpanda Topics ==="

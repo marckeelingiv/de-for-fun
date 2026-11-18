@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== Initializing Trino Hive catalog over MinIO Parquet ==="
+echo "=== Initializing Trino Hive catalog over S3 Parquet ==="
 
 kubectl config use-context k3d-sandbox >/dev/null 2>&1 || true
 kubectl rollout status deployment/trino --timeout="${ROLLOUT_TIMEOUT:-600s}"

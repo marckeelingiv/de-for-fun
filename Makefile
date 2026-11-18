@@ -29,7 +29,7 @@ help:
 	@echo "  make setup         - Install local dependencies (k3d, kubectl)"
 	@echo "  make up            - Spin up k3d containerized cluster"
 	@echo "  make down          - Tear down k3d cluster and delete resources"
-	@echo "  make deploy        - Apply postgres, minio, trino, dagster, and lightdash manifests"
+	@echo "  make deploy        - Legacy full pipeline deploy (RustFS S3; see docs/serving-stack.md)"
 	@echo "  make status        - Show status of pods and services in the cluster"
 	@echo "  make dashboard     - Deploy Skooner, print access token, and start port-forwarding"
 	@echo "  make trino         - Deploy Trino query service for Lightdash"

@@ -63,6 +63,7 @@ Use the already provisioned repository environment; no install is required:
 
 ```sh
 uv run --offline --no-sync python -m unittest src.test_lightdash_compatibility -v
+uv run --offline --no-sync python -m unittest src.test_lightdash_commands -v
 uv run --offline --no-sync python -m src.lightdash_content
 ```
 
@@ -98,6 +99,62 @@ not blind replacement. The bundled modern dashboard schema does not prove
 
 No executable sync/publisher is added to orchestration or the rebuild schedule.
 
+## Guarded manual command surface
+
+`scripts/lightdash.py` is the single wrapper used by the Make targets. It pins
+the accepted local package to **`@lightdash/cli` 0.1575.0**, reads
+`lightdash/node_modules/@lightdash/cli/package.json`, and checks that the executable
+`lightdash/node_modules/.bin/lightdash` resolves to its declared package entry.
+It never runs a CLI for version preflight, consults a global CLI, uses `npx`, or
+installs anything. The local CLI, reviewed lockfile and compatible Node runtime
+are **not provisioned by this change**; this is not full transitive reproducibility.
+
+- `make lightdash-lint`: local metadata/source tests, then saved-chart reference
+  check. Currently fails with all sixteen missing references; not CLI `lint`,
+  schema validation, or a remote request.
+- `make lightdash-upload`: always blocked. Runs reference preflight first, then
+  refuses even slug-complete content until exact-version shape and compiled field
+  validation exist. No override/force path. The future old-version upload contract
+  is `upload --path lightdash --project <uuid>`, not directory/nested flags.
+- Download, config, preview and stop-preview targets fail explicitly without
+  invoking the CLI. Export needs a separately approved scoped staging directory;
+  project creation/deletion and saved-context mutation are not supported.
+- Manual schema deploy accepts only `deploy --target trino`. Via Make, explicitly
+  export `LIGHTDASH_TARGET=trino` and `LIGHTDASH_URL`, `LIGHTDASH_PROJECT` (UUID),
+  `LIGHTDASH_API_KEY` through an approved environment mechanism; do not place
+  secrets in chat or command arguments. There is no default target, project or
+  authentication context. Do not execute it until the runtime gates below have
+  separate approval.
+
+After local config/tool checks, deploy stages only dbt project/profile YAML,
+models, macros and tests beneath a private temporary `/tmp/opencode/lightdash-*`
+directory. This is necessary because the old CLI reads its target path directly
+from `dbt_project.yml`, ignoring `DBT_TARGET_PATH` for manifest discovery.
+Both CLI and dbt use the staged project; target/log paths and HOME/config are
+isolated and removed afterward, never the saved `dbt_project/target`.
+The fixed argv runs the absolute local binary under `uv run --offline --no-sync`,
+with explicit project/profiles directories, `--target trino`, and
+`--use-dbt-list false` (actual compilation, not an assumed compiled parse manifest).
+No `--project`, `--create`, skip-compilation or ignore-errors flags are supplied.
+Inherited Lightdash/dbt overrides are stripped before explicit values are set.
+No port-forward or serving build is performed.
+
+Deploy **is a remote schema write**, may query the warehouse catalog, and old
+CLI analytics can contact remote endpoints; uv's offline flag only prevents
+dependency resolution traffic. stdin is closed, execution is limited to five
+minutes, and raw CLI stdout/stderr are suppressed rather than risk leaking
+credentials. Temporary dbt logs are not retained. Failure/timeout warns that
+remote state may be partially changed; even success is not query/content proof.
+There is no automatic retry or rollback.
+
+The Trino profile keeps default `dev` and existing `method: none`. The port's
+fallback is now a string accepted by the old templater; explicit `http_scheme`
+defaults to `http` and `password` is the empty string required by the old schema.
+Offline tests render default/overridden transport values with installed dbt's
+profile renderer, check the old required field/coercion contract and use the dbt Trino credential validator,
+including unchanged no-auth behavior. This is not execution of old Nunjucks/AJV,
+a connection test or permission to weaken/change authentication.
+
 ## Still blocked / future separately approved setup
 
 1. Confirm actual server version, intended project, reachable Trino endpoint and
@@ -107,12 +164,11 @@ No executable sync/publisher is added to orchestration or the rebuild schedule.
    as a compatibility shortcut.
 2. Provision an exact project-local `@lightdash/cli` **0.1575.0**, reviewed
    lockfile and compatible runtime only with install approval. No global CLI
-   fallback or shim repair. Existing Makefile commands are **not** certified:
-   this version has no `lint` or `config get-project`, and uses upload/download
-   `--path`, not the newer directory flags.
-3. Review the shared Trino profile in a later change: the old CLI requires
-   explicit `password` and `http_scheme`, and its environment fallback renderer
-   requires a string default for the port. The default dbt target remains `dev`.
+   fallback or shim repair. Metadata checks do not establish package integrity,
+   transitive reproducibility, Node compatibility or actual server version.
+3. Validate shared profile rendering with the exact provisioned old parser as
+   part of compiler verification. Installed dbt credential validation alone does
+   not prove old-parser execution. The default dbt target remains `dev`.
    Do not run `scripts/dbt_trino.sh` for offline checks: it operates services.
 4. Sandbox exact-version compilation with an isolated HOME/config, stripped
    Lightdash environment, outbound network denial and synthetic compiled-model

@@ -1,5 +1,4 @@
 ROWS ?= 100000
-PREVIEW_NAME ?= sandbox-preview
 EVIDENCE_ARGS ?=
 
 .PHONY: evidence-server test-evidence
@@ -36,13 +35,10 @@ help:
 	@echo "  make dbt-compile-trino - Compile dbt models against Trino target"
 	@echo "  make dbt-run-trino - Run dbt models against Trino target"
 	@echo "  make dbt-test      - Run dbt data tests"
-	@echo "  make lightdash-lint    - Validate Lightdash chart/dashboard YAML locally"
-	@echo "  make lightdash-deploy  - Deploy dbt semantic layer (metrics, dimensions) to Lightdash"
-	@echo "  make lightdash-upload  - Upload charts and dashboards from lightdash/ to Lightdash"
-	@echo "  make lightdash-download - Download charts and dashboards from Lightdash as YAML"
-	@echo "  make lightdash-preview  - Create a preview project for testing changes"
-	@echo "  make lightdash-stop-preview - Stop and clean up preview project"
-	@echo "  make lightdash-config  - Show current Lightdash project"
+	@echo "  make lightdash-lint    - Local source tests + references (currently blocked by missing charts)"
+	@echo "  make lightdash-deploy  - Guarded schema sync; LIGHTDASH_TARGET=trino and explicit URL/project/API key required"
+	@echo "  make lightdash-upload  - Publication blocked pending exact-version content/field validation"
+	@echo "  Lightdash download, preview, stop-preview and config are unsupported"
 	@echo "  make orchestrate   - Open access to the k3d Dagster UI"
 	@echo "  make mcp          - Start MCP server (stdio, for LLM integration)"
 	@echo "  make mcp-http     - Start MCP server (HTTP, port 8079)"
@@ -185,32 +181,17 @@ dbt-test:
 	@DUCKDB_PATH=$(CURDIR)/dbt_project/target/dev.duckdb uv run dbt test --project-dir dbt_project --profiles-dir dbt_project
 
 lightdash-lint:
-	@echo "=== Linting Lightdash YAML files ==="
-	@lightdash lint --path lightdash
+	@uv run --offline --no-sync python -m scripts.lightdash lint
 
 lightdash-deploy:
-	@echo "=== Deploying dbt semantic layer to Lightdash ==="
-	@DUCKDB_PATH=$(CURDIR)/dbt_project/target/dev.duckdb lightdash deploy --project-dir dbt_project --profiles-dir dbt_project
+	@uv run --offline --no-sync python -m scripts.lightdash deploy --target "$$LIGHTDASH_TARGET"
 
 lightdash-upload:
-	@echo "=== Uploading charts and dashboards to Lightdash ==="
-	@lightdash upload --charts-dir lightdash/charts --dashboards-dir lightdash/dashboards
+	@uv run --offline --no-sync python -m scripts.lightdash upload
 
-lightdash-download:
-	@echo "=== Downloading charts and dashboards from Lightdash ==="
-	@lightdash download --charts-dir lightdash/charts --dashboards-dir lightdash/dashboards --nested
-
-lightdash-preview:
-	@echo "=== Creating Lightdash preview project ($(PREVIEW_NAME)) ==="
-	@DUCKDB_PATH=$(CURDIR)/dbt_project/target/dev.duckdb lightdash preview --name $(PREVIEW_NAME) --project-dir dbt_project --profiles-dir dbt_project
-
-lightdash-stop-preview:
-	@echo "=== Stopping Lightdash preview project ($(PREVIEW_NAME)) ==="
-	@lightdash stop-preview --name $(PREVIEW_NAME)
-
-lightdash-config:
-	@echo "=== Current Lightdash project ==="
-	@lightdash config get-project
+lightdash-download lightdash-preview lightdash-stop-preview lightdash-config:
+	@echo "Unsupported: export/configuration/preview operations require separate scoped approval." >&2
+	@exit 1
 
 orchestrate:
 	@echo "=== Accessing k3d Dagster UI ==="

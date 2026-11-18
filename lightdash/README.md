@@ -1,10 +1,16 @@
-# Lightdash source compatibility — runtime unverified
+# Lightdash local compiler compatibility — serving runtime unverified
 
 The declared server image is **Lightdash 0.1575.0** (`k3s/lightdash.yaml`).
 This is a source pin, not an observation of a running server. The compatibility
 direction is that exact server/CLI pair and the existing **Trino** serving path.
 No server, project, credentials, serving relations, deployment, or successful
 warehouse query has been verified here.
+
+**Local compatibility is now proven:** exact CLI/compiler 0.1575.0, isolated
+dbt-core 1.9.11 / Trino adapter 1.9.3 / Python 3.13.13 / Node 22.23.5.
+Four synthetic explores produce all eight expected metric SQL expressions;
+the main project's dbt 1.11.11 pin is unchanged. See [TOOLING.md](TOOLING.md)
+for locks, explicit provisioning, offline proof and its limitations.
 
 ## Native metadata contract
 
@@ -30,14 +36,16 @@ rejects metric/dimension key intersections within each model. Dimensions use
 physical column names; hiding them or changing display metadata is not a fix.
 The explicit mapping above preserves labels, physical inputs and aggregations;
 semantic YAML and mart SQL are unchanged. Derived native references use native
-keys. This source-contract correction is **not** actual translator/compiler
-verification; exact-version compilation remains blocked below.
+keys. Actual exact-version synthetic compiler verification is documented in
+[TOOLING.md](TOOLING.md); it does not establish live Trino query correctness.
 
 Labels match `metrics.yml`. Simple metric inputs/aggregations/explores resolve
 through `semantic_models.yml`. Model and column metadata use `config.meta`;
 isolated dbt 1.11.11 parse (Trino adapter 1.10.2, manifest v12) confirmed native
 metrics in node `meta` and dimension types in column `meta`, where the old
-compiler consumes them. This proves parsing, **not** old-CLI compilation.
+compiler consumes them. The separate dbt 1.9 environment additionally needs
+staging-only lowering of column `config.meta` to column `meta`; original YAML
+is unchanged. Its real parsed manifest feeds the synthetic compiler fixture.
 
 ### Grain and incremental limitations
 
@@ -106,16 +114,20 @@ the accepted local package to **`@lightdash/cli` 0.1575.0**, reads
 `lightdash/node_modules/@lightdash/cli/package.json`, and checks that the executable
 `lightdash/node_modules/.bin/lightdash` resolves to its declared package entry.
 It never runs a CLI for version preflight, consults a global CLI, uses `npx`, or
-installs anything. The local CLI, reviewed lockfile and compatible Node runtime
-are **not provisioned by this change**; this is not full transitive reproducibility.
+installs anything. The exact local CLI and separate dbt environment now have
+transitive lockfiles; the local Linux x64 Node 22.23.5 binary is checksum-pinned.
+Provisioning is explicit and separate from commands; see [TOOLING.md](TOOLING.md).
 
-Deploy also reads installed `dbt-core` metadata in the wrapper's uv environment,
-requires stable **1.4.x–1.9.x**, checks the Core console entry point and launcher,
-and prepends that environment's bin directory for the child. Missing, unknown,
-prerelease or unsupported versions and Cloud CLI substitution fail closed before
-any CLI execution. This is a conservative compatibility gate, not launcher
-integrity certification or proof that the compiler accepts this project's YAML.
-The tracked **dbt-core 1.11.11 is unsupported: deploy remains blocked**.
+Deploy reads installed `dbt-core` metadata in the wrapper's uv environment,
+requires exactly **1.9.11 in `lightdash/dbt/.venv`**, and retains the supported
+stable Core range/console-entry-point/launcher checks. Make selects that isolated
+environment explicitly; the child uv command selects it again, so root-project
+uv cannot override the checked dbt with 1.11.11. Node is invoked by its absolute
+checksum-verified path, not the CLI shebang's global PATH. Missing, unknown,
+prerelease, wrong-environment or unsupported versions and Cloud substitution fail
+closed. The main project's **1.11.11 remains unsupported** for this old CLI;
+running the wrapper from that environment still fails, rather than downgrading
+the whole project or allowing unsupported-version fallback.
 
 At exact tag [getDbtVersion.ts](https://github.com/lightdash/lightdash/blob/0.1575.0/packages/cli/src/handlers/dbt/getDbtVersion.ts),
 only Core 1.4–1.9 map directly to supported options. Core 1.3 falls back to 1.4;
@@ -123,9 +135,9 @@ other unsupported versions fall back to the latest supported option. Normally
 this prompts; `CI === 'true'` only warns and continues (a hidden warning with
 suppressed output). Cloud CLI maps to latest with a separate experimental prompt
 also skipped in CI. This wrapper permits neither fallback nor Cloud substitution,
-regardless of inherited CI. Removing CI or choosing/upgrading a version alone
-does not establish compiler support. Compatible dbt/runtime selection and actual
-old-parser/compiler fixture validation remain separately approved, unresolved gates.
+regardless of inherited CI. Local selection is now backed by the real isolated
+old-parser/compiler fixture, not merely by removing CI or accepting its warning.
+Core 1.9 is deprecated; the local proof is not production security certification.
 
 - `make lightdash-lint`: local metadata/source tests, then saved-chart reference
   check. Currently fails with all sixteen missing references; not CLI `lint`,
@@ -150,11 +162,13 @@ directory. This is necessary because the old CLI reads its target path directly
 from `dbt_project.yml`, ignoring `DBT_TARGET_PATH` for manifest discovery.
 Both CLI and dbt use the staged project; target/log paths and HOME/config are
 isolated and removed afterward, never the saved `dbt_project/target`.
-The fixed argv runs the absolute local binary under `uv run --offline --no-sync`,
+The fixed argv runs the absolute local Node and CLI under
+`uv run --offline --no-sync --project lightdash/dbt`,
 with explicit project/profiles directories, `--target trino`, and
 `--use-dbt-list false` (actual compilation, not an assumed compiled parse manifest).
 No `--project`, `--create`, skip-compilation or ignore-errors flags are supplied.
-Inherited Lightdash/dbt overrides are stripped before explicit values are set.
+Inherited Lightdash/dbt/Node/uv overrides are stripped before explicit values are set;
+the child pins its uv environment path, disables user uv config and Python downloads.
 No port-forward or serving build is performed.
 
 Deploy **is a remote schema write**, may query the warehouse catalog, and old
@@ -176,10 +190,11 @@ sandbox against programs deliberately escaping their process group.
 The Trino profile keeps default `dev` and existing `method: none`. The port's
 fallback is now a string accepted by the old templater; explicit `http_scheme`
 defaults to `http` and `password` is the empty string required by the old schema.
-Offline tests render default/overridden transport values with installed dbt's
-profile renderer, check the old required field/coercion contract and use the dbt Trino credential validator,
-including unchanged no-auth behavior. This is not execution of old Nunjucks/AJV,
-a connection test or permission to weaken/change authentication.
+Source tests render default/overridden transport values with installed dbt's
+profile renderer and use its Trino credential validator, including unchanged
+no-auth behavior. The isolated compiler fixture additionally executes the real
+old Nunjucks/AJV profile conversion for both settings. Neither is a connection
+test or permission to weaken/change authentication.
 
 ## Still blocked / future separately approved setup
 
@@ -188,25 +203,14 @@ a connection test or permission to weaken/change authentication.
    old adapter supports Trino, not this project's local DuckDB file. A pod
    cannot use the host's `localhost` endpoint. Do not start/reinitialize services
    as a compatibility shortcut.
-2. Provision an exact project-local `@lightdash/cli` **0.1575.0**, reviewed
-    lockfile and compatible runtime only with install approval. No global CLI
-    fallback or shim repair. Metadata checks do not establish package integrity,
-    transitive reproducibility, Node compatibility or actual server version.
-    Resolve the current unsupported dbt 1.11.11/compiler gate explicitly; do not
-    silently downgrade dbt, upgrade Lightdash, substitute Cloud CLI or enable fallback.
-3. Validate shared profile rendering with the exact provisioned old parser as
-   part of compiler verification. Installed dbt credential validation alone does
-   not prove old-parser execution. The default dbt target remains `dev`.
-   Do not run `scripts/dbt_trino.sh` for offline checks: it operates services.
-4. Sandbox exact-version compilation with an isolated HOME/config, stripped
-   Lightdash environment, outbound network denial and synthetic compiled-model
-   fixtures. Old CLI configuration/analytics can write user config or contact
-   remote endpoints even with skip flags; a parse manifest is not necessarily
-   sufficient for its skipped compilation path.
-5. Separately authorize/test real Trino builds and queries before any opt-in
+2. Local provisioning/profile/compiler gates are covered by [TOOLING.md](TOOLING.md).
+   Keep the default dbt target `dev`. Never use `scripts/dbt_trino.sh` for offline
+   checks: it operates services. Offline fixture skip flags must not be added to
+   the deploy wrapper. Its real dbt compile/catalog path remains unverified.
+3. Separately authorize/test real Trino builds and queries before any opt-in
    schema sync. Require explicit URL/project/target/auth, never saved implicit
    context. Supply credentials outside chat through an approved mechanism.
-6. Recover real charts via an authorized staged export from a confirmed owning
+4. Recover real charts via an authorized staged export from a confirmed owning
    project, or approve a small authored subset. Validate against the exact old
    content schema and compiled fields before remote writes. Publish charts
    before layouts and inspect per-item outcomes: the old uploader can catch
@@ -216,5 +220,6 @@ Source evidence: release-tag [native metadata/adapter types](https://github.com/
 [compile handler](https://github.com/lightdash/lightdash/blob/0.1575.0/packages/cli/src/handlers/compile.ts),
 [Trino profile](https://github.com/lightdash/lightdash/blob/0.1575.0/packages/cli/src/dbt/targets/trino.ts),
 and [command definitions](https://github.com/lightdash/lightdash/blob/0.1575.0/packages/cli/src/index.ts).
-These are compatibility evidence, not runtime receipts. No old-CLI compile,
-live Trino query, schema sync or publication has been performed for this change.
+The real old-CLI compile command and exported compiler have run only against
+synthetic fixtures in a denied-network sandbox. No live Trino query, full
+warehouse compilation, schema sync or publication has been performed.

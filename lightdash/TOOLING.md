@@ -60,7 +60,7 @@ uv run --offline --no-sync python -m scripts.check_lightdash
 
 The checker fails if a tool, runtime/checksum, namespace sandbox or assertion is
 unavailable. It does not install anything or fall back to global CLI/dbt.
-The old compiler runs with cleared environment, no network namespace routes,
+The old compiler runs with cleared environment, isolated PID/proc and network namespaces,
 minimal read-only runtime/tool mounts, isolated HOME/config and a writable
 temporary `/work` backed by `/tmp/opencode/lightdash-proof-*`. No original
 `dbt_project/target`, private home/config, credentials or warehouse is mounted.
@@ -79,7 +79,7 @@ The check:
 3. Creates an **explicitly synthetic compiled fixture** for the four marts,
    derived from that parse. It does not label a parse manifest compiled or
    overwrite the saved manifest. Synthetic `compiled_code` is not production SQL.
-4. Executes the actual pinned CLI `getDbtVersion`, Nunjucks profile renderer,
+4. Executes the actual pinned CLI command entry point, `getDbtVersion`, Nunjucks profile renderer,
    AJV Trino converter and compile handler, without mocking compiler/analytics.
    Outbound telemetry fails in the denied-network sandbox; any config writes
    stay in its temporary HOME. Default and overridden transport/port are tested.
@@ -89,6 +89,15 @@ The check:
 6. Proves parse-only skipped compilation returns zero explores, and a real
    metric/dimension collision produces a compiler error. Those intentional
    negative outputs are not the successful acceptance result.
+
+The manual deploy Make target explicitly selects `lightdash/dbt` for the wrapper
+and its child uv command. It requires the exact 1.9.11 launcher in that environment
+and absolute checksum-pinned Node binary. Root dbt 1.11.11, another supported
+external environment, missing tools and injected Node override variables cannot
+silently change the compiler. The normal deploy path retains real dbt
+compilation/catalog access (no fixture skip flags), closed stdin, suppressed
+third-party output, owned-process cleanup and explicit remote configuration.
+It was tested with mocks only; no deploy command has been executed here.
 
 This proves local metadata/compiler compatibility, **not** actual full-project
 warehouse compilation, Trino SQL execution/freshness, configured project

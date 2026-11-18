@@ -184,7 +184,7 @@ lightdash-lint:
 	@uv run --offline --no-sync python -m scripts.lightdash lint
 
 lightdash-deploy:
-	@uv run --offline --no-sync python -m scripts.lightdash deploy --target "$$LIGHTDASH_TARGET"
+	@uv run --offline --no-sync --project lightdash/dbt python -m scripts.lightdash deploy --target "$$LIGHTDASH_TARGET"
 
 lightdash-upload:
 	@uv run --offline --no-sync python -m scripts.lightdash upload

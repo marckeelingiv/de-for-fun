@@ -1,8 +1,8 @@
 """Guarded 0.1575.0 command surface; no install or implicit user context."""
 
-import json
 import hashlib
 from importlib import metadata
+import json
 import os
 from pathlib import Path
 import re
@@ -60,14 +60,17 @@ def local_node(root):
     return binary
 
 
-def compatible_dbt():
+def compatible_dbt(expected=None):
     """Metadata/launcher gate only, not compiler certification or dbt execution."""
-    message = ("Deploy blocked: Lightdash 0.1575.0 requires reviewed dbt-core "
-               "1.4–1.9; current dbt/compiler compatibility is unresolved. "
+    message = ("Deploy blocked: use the isolated locked dbt-core 1.9.11/Trino "
+               "1.9.3 environment; supported stable Core range is 1.4–1.9. "
                "Cloud CLI substitution and unsupported-version fallback are forbidden.")
     try:
         core = metadata.distribution("dbt-core")
-        if not re.fullmatch(r"1\.[4-9]\.\d+", core.version):
+        if (not re.fullmatch(r"1\.[4-9]\.\d+", core.version)
+                or (expected is not None and core.version != expected)):
+            raise ValueError(message)
+        if expected is not None and metadata.version("dbt-trino") != "1.9.3":
             raise ValueError(message)
         entries = [entry for entry in core.entry_points
                    if entry.group == "console_scripts" and entry.name == "dbt"]
@@ -210,7 +213,10 @@ def run(args, root=ROOT, env=None):
 
     config = deploy_config(env)
     binary = local_cli(root)  # Metadata only: even `--version` can touch user config.
-    dbt_bin = compatible_dbt()
+    dbt_bin = compatible_dbt(expected="1.9.11")
+    if dbt_bin != root / "lightdash/dbt/.venv/bin":
+        raise ValueError("Deploy requires the isolated locked lightdash/dbt environment; no environment fallback.")
+    node = local_node(root)
     with tempfile.TemporaryDirectory(prefix="lightdash-", dir="/tmp/opencode") as directory:
         work = Path(directory)
         project = work / "dbt_project"
@@ -220,19 +226,22 @@ def run(args, root=ROOT, env=None):
         home.mkdir()
         child_env = {
             key: value for key, value in env.items()
-            if not key.startswith(("LIGHTDASH_", "DBT_"))
+            if not key.startswith(("LIGHTDASH_", "DBT_", "NODE_", "UV_"))
         }
         child_env.update(config)
         child_env.update({
-            "PATH": str(dbt_bin) + os.pathsep + env.get("PATH", ""),
+            "PATH": str(node.parent) + os.pathsep + str(dbt_bin) + os.pathsep + env.get("PATH", ""),
             "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
             "DBT_TARGET_PATH": str(project / "target"),
             "DBT_LOG_PATH": str(work / "logs"),
             "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+            "UV_PROJECT_ENVIRONMENT": str(root / "lightdash/dbt/.venv"),
+            "UV_NO_CONFIG": "true", "UV_PYTHON_DOWNLOADS": "never",
         })
         try:
             result = owned_command(
-                ["uv", "run", "--offline", "--no-sync", str(binary), "deploy",
+                ["uv", "run", "--offline", "--no-sync", "--project",
+                 str(root / "lightdash/dbt"), str(node), str(binary), "deploy",
                  "--project-dir", str(project), "--profiles-dir", str(project),
                  "--target", "trino", "--use-dbt-list", "false"],
                 cwd=root, env=child_env, stdin=subprocess.DEVNULL,

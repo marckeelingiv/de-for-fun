@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import signal
 import sys
 import tempfile
 
@@ -17,7 +18,7 @@ def sandbox(root, work):
     runtime = python.parent.parent.parent
     uv = Path(shutil.which("uv")).resolve()
     command = [
-        "bwrap", "--unshare-net", "--die-with-parent", "--new-session",
+        "bwrap", "--unshare-net", "--unshare-pid", "--die-with-parent",
         "--ro-bind", "/usr", "/usr",
         "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
@@ -40,6 +41,8 @@ def sandbox(root, work):
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("Compiler assertions must not be disabled with Python optimization.")
     if sys.argv[1:] not in ([], ["--build-native"]):
         raise ValueError("Only --build-native is supported (local lz4 rebuild, no installs).")
     local_cli(ROOT)  # No executable or network fallback.
@@ -73,6 +76,11 @@ def main():
                 raise ValueError("Offline native dependency build failed.")
 
         run(["/uv", "run", "--offline", "--no-sync", "--project",
+             str(ROOT / "lightdash/dbt"), "python", "-c",
+             "from importlib.metadata import version; "
+             "assert version('dbt-core') == '1.9.11'; "
+             "assert version('dbt-trino') == '1.9.3'"])
+        run(["/uv", "run", "--offline", "--no-sync", "--project",
              str(ROOT / "lightdash/dbt"), "dbt", "parse",
              "--project-dir", "/work/dbt_project", "--profiles-dir", "/work/dbt_project",
              "--target", "trino", "--no-partial-parse"])
@@ -101,6 +109,13 @@ def main():
         manifest["nodes"] = fixture_nodes
         manifest_path.write_text(json.dumps(manifest))
         run([str(local_node(ROOT)), str(ROOT / "lightdash/check-compiler.cjs")])
+        # Also prove the actual CLI command parser/entry point, not only its
+        # exported compiler. These skip flags are confined to synthetic fixtures.
+        run(["/uv", "run", "--offline", "--no-sync", "--project",
+             str(ROOT / "lightdash/dbt"), str(local_node(ROOT)), str(local_cli(ROOT)),
+             "compile", "--project-dir", "/work/dbt_project",
+             "--profiles-dir", "/work/dbt_project", "--target", "trino",
+             "--skip-dbt-compile", "--skip-warehouse-catalog"])
         explores = json.loads((work / "explores.json").read_text())
         actual = {}
         for explore in explores:
@@ -139,4 +154,5 @@ def main():
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     sys.exit(main())

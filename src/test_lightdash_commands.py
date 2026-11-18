@@ -51,9 +51,14 @@ class LightdashCommandTests(unittest.TestCase):
         self.deploy_call = self.owned.start()
         self.addCleanup(self.owned.stop)
         self.deploy_call.return_value = subprocess.CompletedProcess([], 0)
-        self.dbt = patch.object(lightdash, "compatible_dbt", return_value=Path("/fixture/bin"))
+        self.dbt_bin = self.root / "lightdash/dbt/.venv/bin"
+        self.node = self.root / "lightdash/.tools/fixture/bin/node"
+        self.dbt = patch.object(lightdash, "compatible_dbt", return_value=self.dbt_bin)
         self.dbt.start()
         self.addCleanup(self.dbt.stop)
+        self.node_patch = patch.object(lightdash, "local_node", return_value=self.node)
+        self.node_patch.start()
+        self.addCleanup(self.node_patch.stop)
 
     def tool(self, version=lightdash.VERSION):
         package = self.root / "lightdash/node_modules/@lightdash/cli"
@@ -145,13 +150,16 @@ class LightdashCommandTests(unittest.TestCase):
             "LIGHTDASH_PROXY_AUTHORIZATION": "do-not-inherit",
             "DBT_TARGET": "dev", "DBT_PROFILES_DIR": "/saved",
             "DBT_TARGET_PATH": "/saved/target", "DBT_LOG_PATH": "/saved/logs",
+            "NODE_OPTIONS": "--require=/saved/inject.js", "NODE_PATH": "/saved/modules",
+            "UV_PROJECT_ENVIRONMENT": "/saved/env", "UV_CONFIG_FILE": "/saved/uv.toml",
         })
 
         def inspect_call(argv, **kwargs):
             project = Path(argv[argv.index("--project-dir") + 1])
             env = kwargs["env"]
             self.assertEqual(argv, [
-                "uv", "run", "--offline", "--no-sync", str(binary), "deploy",
+                "uv", "run", "--offline", "--no-sync", "--project",
+                str(self.root / "lightdash/dbt"), str(self.node), str(binary), "deploy",
                 "--project-dir", str(project), "--profiles-dir", str(project),
                 "--target", "trino", "--use-dbt-list", "false",
             ])
@@ -164,12 +172,19 @@ class LightdashCommandTests(unittest.TestCase):
             self.assertTrue(Path(env["DBT_LOG_PATH"]).is_relative_to(project.parent))
             self.assertEqual(env["DBT_SEND_ANONYMOUS_USAGE_STATS"], "false")
             self.assertEqual(env["CI"], "true")  # Safety is the version gate, not CI stripping.
-            self.assertEqual(env["PATH"], "/fixture/bin:/fixture/bin")
+            self.assertEqual(env["PATH"], f"{self.node.parent}:{self.dbt_bin}:/fixture/bin")
             self.assertTrue(Path(env["HOME"]).is_dir())
             self.assertFalse((Path(env["HOME"]) / ".config/lightdash/config.yaml").exists())
             self.assertNotIn("LIGHTDASH_PROXY_AUTHORIZATION", env)
             self.assertNotIn("DBT_TARGET", env)
             self.assertNotIn("DBT_PROFILES_DIR", env)
+            self.assertNotIn("NODE_OPTIONS", env)
+            self.assertNotIn("NODE_PATH", env)
+            self.assertNotIn("UV_CONFIG_FILE", env)
+            self.assertEqual(env["UV_PROJECT_ENVIRONMENT"],
+                             str(self.root / "lightdash/dbt/.venv"))
+            self.assertEqual(env["UV_NO_CONFIG"], "true")
+            self.assertEqual(env["UV_PYTHON_DOWNLOADS"], "never")
             for key in ("LIGHTDASH_URL", "LIGHTDASH_PROJECT", "LIGHTDASH_API_KEY"):
                 self.assertEqual(env[key], self.env[key])
             self.assertNotIn(self.env["LIGHTDASH_API_KEY"], " ".join(argv))
@@ -185,6 +200,7 @@ class LightdashCommandTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(self.run_command(["deploy", "--target", "trino"]), 0)
         self.deploy_call.assert_called_once()
+        lightdash.compatible_dbt.assert_called_once_with(expected="1.9.11")
         argv = self.deploy_call.call_args.args[0]
         self.assertFalse(Path(argv[argv.index("--project-dir") + 1]).exists())
         for name in ("target", "logs"):
@@ -212,9 +228,16 @@ class LightdashCommandTests(unittest.TestCase):
             for ci in ("true", "false"):
                 self.env["CI"] = ci
                 with self.subTest(ci=ci), \
-                        self.assertRaisesRegex(ValueError, "compatibility is unresolved"):
+                        self.assertRaisesRegex(ValueError, "isolated locked"):
                     self.run_command(["deploy", "--target", "trino"])
         self.call.assert_not_called()
+        self.deploy_call.assert_not_called()
+
+    def test_supported_but_nonisolated_environment_is_rejected(self):
+        self.tool()
+        lightdash.compatible_dbt.return_value = Path("/other/environment/bin")
+        with self.assertRaisesRegex(ValueError, "no environment fallback"):
+            self.run_command(["deploy", "--target", "trino"])
         self.deploy_call.assert_not_called()
 
     def test_publication_blocked_before_cli_even_with_resolved_slugs(self):
@@ -250,6 +273,7 @@ class DbtCompatibilityGateTests(unittest.TestCase):
             core = Mock(entry_points=[SimpleNamespace(
                 group="console_scripts", name="dbt", value="dbt.cli.main:cli")])
             with patch.object(lightdash.metadata, "distribution", return_value=core), \
+                    patch.object(lightdash.metadata, "version", return_value="1.9.3") as adapter, \
                     patch.object(lightdash.sys, "executable", str(Path(directory) / "python")), \
                     patch.dict(os.environ, {"CI": "true"}):
                 for version in ("1.4.0", "1.5.9", "1.6.0", "1.7.0", "1.8.0", "1.9.99"):
@@ -261,6 +285,15 @@ class DbtCompatibilityGateTests(unittest.TestCase):
                         core.version = version
                         with self.assertRaisesRegex(ValueError, "fallback are forbidden"):
                             lightdash.compatible_dbt()
+                core.version = "1.9.10"
+                with self.assertRaisesRegex(ValueError, "Deploy blocked"):
+                    lightdash.compatible_dbt(expected="1.9.11")
+                core.version = "1.9.11"
+                self.assertEqual(lightdash.compatible_dbt(expected="1.9.11"), Path(directory))
+                adapter.return_value = "1.10.2"
+                with self.assertRaisesRegex(ValueError, "Deploy blocked"):
+                    lightdash.compatible_dbt(expected="1.9.11")
+                adapter.return_value = "1.9.3"
                 core.version = "1.9.0"
                 binary.write_text("from dbt_cloud.cli import cli\nsys.exit(cli())\n")
                 with self.assertRaisesRegex(ValueError, "Cloud CLI substitution"):

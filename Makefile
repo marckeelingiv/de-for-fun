@@ -1,5 +1,20 @@
 ROWS ?= 100000
 EVIDENCE_ARGS ?=
+SERVING_KUBECONFIG ?= /tmp/opencode/de-for-fun-serving/kubeconfig
+
+.PHONY: serving-create serving-deploy serving-check test-serving
+
+serving-create:
+	@uv run --offline --no-sync python -m scripts.serving_stack create --kubeconfig "$(SERVING_KUBECONFIG)"
+
+serving-deploy:
+	@uv run --offline --no-sync python -m scripts.serving_stack deploy --kubeconfig "$(SERVING_KUBECONFIG)"
+
+serving-check:
+	@uv run --offline --no-sync python -m scripts.serving_stack check --kubeconfig "$(SERVING_KUBECONFIG)"
+
+test-serving:
+	@uv run --offline --no-sync python -m unittest src.test_serving_stack -v
 
 .PHONY: evidence-server test-evidence
 
@@ -7,6 +22,8 @@ EVIDENCE_ARGS ?=
 
 help:
 	@echo "Available commands:"
+	@echo "  make serving-create/deploy/check - Safe local serving-only lifecycle (see docs/serving-stack.md)"
+	@echo "  make test-serving  - Serving lifecycle safety tests (no infrastructure)"
 	@echo "  make evidence-server - Serve read-only snapshot API on loopback :4174 (EVIDENCE_ARGS=...)"
 	@echo "  make test-evidence   - Run isolated evidence API tests (no infrastructure)"
 	@echo "  make setup         - Install local dependencies (k3d, kubectl)"

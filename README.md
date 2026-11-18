@@ -138,6 +138,13 @@ export LIGHTDASH_PROJECT_UUID="your-project-uuid"
 
 ## 🚀 Quick Start
 
+**For a fresh Lightdash/Trino-only local installation, use
+[the safe serving-only guide](docs/serving-stack.md), not the legacy full-stack
+bootstrap below.** It generates private Kubernetes credentials, preserves Trino
+metadata on a PVC and uses loopback-only port-forwards. Shared serving manifests
+now require that generated Secret. Legacy pipeline clients need separate
+credential wiring; `make deploy` includes destructive analytics initialization.
+
 ### 1. Prerequisites
 Ensure you have `docker` installed and running on your host machine.
 
@@ -167,7 +174,7 @@ make status
 
 * **Dagster UI:** [http://localhost:3000](http://localhost:3000)
 * **Lightdash UI:** [http://localhost:8080](http://localhost:8080)
-* **MinIO Console:** [http://localhost:9001](http://localhost:9001) (Credentials: `minioadmin` / `minioadmin`)
+* **MinIO Console:** requires separately approved private access and credential wiring; no shared default password.
 * **Redpanda Console:** [http://localhost:8083](http://localhost:8083)
 
 ### 6. Generate Synthetic Data & Buffer to MinIO

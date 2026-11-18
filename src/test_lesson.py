@@ -152,6 +152,11 @@ class LessonTests(unittest.TestCase):
         self.assertIn("lesson_20261118_01_raw_podium", sources)
         self.assertNotIn("external_location", sources)
         self.assertIn("lesson_20261118_01_analytics", (project / "profiles.yml").read_text())
+        import yaml
+        profile = yaml.safe_load((project / "profiles.yml").read_text())["project_sandbox"]
+        self.assertEqual(profile["target"], "trino")
+        self.assertEqual(list(profile["outputs"]), ["trino"])
+        self.assertNotIn("{{", (project / "profiles.yml").read_text())
         macro = (project / "macros/cross_database.sql").read_text()
         self.assertIn("s3://lesson-de-for-fun-20261118-01/historical-demo-v1/analytics/", macro)
         self.assertNotIn("s3://data-lakehouse/analytics/", macro)

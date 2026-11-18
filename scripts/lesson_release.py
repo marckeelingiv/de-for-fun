@@ -54,6 +54,12 @@ def stage(root, project, release):
     profile["project_sandbox"]["outputs"]["trino"].update(
         host="127.0.0.1", port=8081, schema=schemas["analytics"], database="hive",
         user="lesson_release", password="", http_scheme="http")
+    # Old CLI renders Jinja before parsing YAML; safe_dump escapes quotes in
+    # unrelated dev expressions. Stage only the explicit, concrete Trino target.
+    profile["project_sandbox"] = {
+        "target": "trino",
+        "outputs": {"trino": profile["project_sandbox"]["outputs"]["trino"]},
+    }
     profile_path.write_text(yaml.safe_dump(profile, sort_keys=False))
     macro = project / "macros/cross_database.sql"
     text = macro.read_text()

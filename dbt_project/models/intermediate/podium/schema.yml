@@ -1,0 +1,37 @@
+version: 2
+
+models:
+  - name: int_interaction_enriched
+    description: >
+      Interaction-led sentiment enrichment, one row per (tenant_id, interaction_id)
+      when both staging inputs have non-null, unique composite keys. The
+      assert_interaction_enrichment_input_keys error test rejects duplicates in
+      either input, including identical replays; no deduplication or weighting is
+      performed. Run dbt build with upstream tests, not dbt run alone. Without
+      passing input checks the grain is not guaranteed. Interactions without
+      same-tenant AI remain with null sentiment. Unmatched telemetry is excluded
+      here and reported by warn_interaction_enrichment_orphans, but remains in
+      stg_ai_telemetry for fleet SLA. See docs/interaction-enrichment.md for
+      generator tenant mismatches, rollout approval and unchanged mart limits.
+    columns:
+      - name: tenant_id
+        description: "Tenant portion of the interaction key; never join on interaction_id alone."
+        tests: [not_null]
+      - name: interaction_id
+        description: "Interaction portion of the composite key, not globally unique."
+        tests: [not_null]
+      - name: merchant_id
+        description: "Merchant attribution from the interaction, not telemetry."
+        tests: [not_null]
+      - name: timestamp
+        description: "Interaction event time, not AI execution time."
+        tests: [not_null]
+      - name: is_inbound
+        description: "Unmodified interaction direction classification."
+      - name: is_sms
+        description: "Unmodified interaction channel classification."
+      - name: sentiment_score
+        description: >
+          Nullable, unmodified same-tenant AI sentiment. Null means no scored
+          match, not necessarily no AI execution; downstream AI counts still
+          count non-null scores, preserving the previous aggregate semantics.

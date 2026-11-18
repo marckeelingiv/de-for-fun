@@ -5,17 +5,8 @@
 ) }}
 
 with joined as (
-    select
-        i.tenant_id,
-        i.merchant_id,
-        i.interaction_id,
-        i.timestamp,
-        i.is_inbound,
-        i.is_sms,
-        t.sentiment_score
-    from {{ ref('stg_interaction_events') }} i
-    left join {{ ref('stg_ai_telemetry') }} t
-        on i.interaction_id = t.interaction_id
+    select *
+    from {{ ref('int_interaction_enriched') }} i
     {% if is_incremental() %}
     where i.timestamp >= (select coalesce(max(latest_timestamp), {{ timestamp_literal('1970-01-01') }}) from {{ this }})
     {% endif %}

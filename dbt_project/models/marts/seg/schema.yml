@@ -3,26 +3,113 @@ version: 2
 models:
   - name: mtt_arena_bottlenecks
     description: "Arena congestion analysis by tenant, zone, beacon, and hour. Identifies bottleneck ratios and congestion levels."
+    config:
+      meta:
+        metrics:
+          average_dwell_time:
+            label: Average Dwell Time
+            type: average
+            sql: ${TABLE}.avg_dwell_time
+            description: "Unweighted average of avg_dwell_time at the stored mart-row grain (tenant, zone, beacon, hour); not ping-weighted."
+          arena_bottleneck_ratio:
+            label: Arena Bottleneck Ratio
+            type: average
+            sql: ${TABLE}.bottleneck_ratio
+            description: "Unweighted average of bottleneck_ratio at the stored mart-row grain (tenant, zone, beacon, hour); not a ratio of ping sums."
     columns:
       - name: tenant_id
+        config:
+          meta:
+            dimension:
+              type: string
         tests: [not_null]
       - name: zone
+        config:
+          meta:
+            dimension:
+              type: string
         tests: [not_null]
       - name: beacon_id
+        config:
+          meta:
+            dimension:
+              type: string
         tests: [not_null]
       - name: bottleneck_ratio
+        config:
+          meta:
+            dimension:
+              type: number
         tests: [not_null]
       - name: congestion_level
+        config:
+          meta:
+            dimension:
+              type: string
         tests: [not_null]
+      - name: avg_dwell_time
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: date_day
+        config:
+          meta:
+            dimension:
+              type: date
 
   - name: mtt_dynamic_pricing
     description: "POS transaction analysis for dynamic pricing by tenant, vendor, item, and hour. Includes demand index and revenue ranking."
+    config:
+      meta:
+        metrics:
+          total_revenue:
+            label: Total Revenue
+            type: sum
+            sql: ${TABLE}.total_revenue
+            description: "Sum of total_revenue at the stored mart-row grain (tenant, vendor, item, hour)."
+          transaction_count:
+            label: Transaction Count
+            type: sum
+            sql: ${TABLE}.transaction_count
+            description: "Sum of transaction_count at the stored mart-row grain (tenant, vendor, item, hour); not a count of mart rows."
+          sales_velocity:
+            label: Sales Velocity (Revenue per Transaction)
+            type: number
+            sql: ${total_revenue} / NULLIF(${transaction_count}, 0)
+            description: "Ratio of revenue and transaction sums at the stored mart-row grain (tenant, vendor, item, hour); NULL when the aggregate denominator is zero."
     columns:
       - name: tenant_id
+        config:
+          meta:
+            dimension:
+              type: string
         tests: [not_null]
       - name: vendor_id
+        config:
+          meta:
+            dimension:
+              type: string
         tests: [not_null]
       - name: item_id
+        config:
+          meta:
+            dimension:
+              type: string
         tests: [not_null]
       - name: total_revenue
+        config:
+          meta:
+            dimension:
+              type: number
         tests: [not_null]
+      - name: transaction_count
+        config:
+          meta:
+            dimension:
+              type: number
+      - name: date_day
+        config:
+          meta:
+            dimension:
+              type: date

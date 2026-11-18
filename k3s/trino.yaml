@@ -84,15 +84,15 @@ spec:
             - containerPort: 8080
               name: http
           startupProbe:
-            httpGet:
-              path: /v1/info
-              port: 8080
+            exec:
+              command: ["/usr/lib/trino/bin/health-check"]
+            timeoutSeconds: 5
             periodSeconds: 10
             failureThreshold: 60
           readinessProbe:
-            httpGet:
-              path: /v1/info
-              port: 8080
+            exec:
+              command: ["/usr/lib/trino/bin/health-check"]
+            timeoutSeconds: 5
             initialDelaySeconds: 15
             periodSeconds: 10
           livenessProbe:

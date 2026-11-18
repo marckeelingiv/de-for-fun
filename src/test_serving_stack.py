@@ -145,6 +145,9 @@ class ServingStackTests(unittest.TestCase):
         trino = deployments["trino"]["spec"]["template"]["spec"]
         self.assertEqual(trino["volumes"][1]["persistentVolumeClaim"]["claimName"], "trino-data-pvc")
         self.assertNotIn("777", json.dumps(trino))
+        for probe in ("startupProbe", "readinessProbe"):
+            self.assertEqual(trino["containers"][0][probe]["exec"]["command"],
+                             ["/usr/lib/trino/bin/health-check"])
         lightdash = deployments["lightdash"]["spec"]["template"]["spec"]["containers"][0]
         environment = {entry["name"]: entry.get("value") for entry in lightdash["env"]}
         self.assertEqual(environment["RUDDERSTACK_ANALYTICS_DISABLED"], "true")

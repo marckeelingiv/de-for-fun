@@ -149,7 +149,9 @@ for a future approved Lightdash project is `trino:8081` over HTTP, **not** the
 host loopback. Trino retains the declared no-auth local development behavior.
 Lightdash's RudderStack analytics, Intercom and scheduler are explicitly disabled.
 Startup probes allow initial metadata migrations/JVM startup without premature
-liveness restarts; this does not bypass readiness.
+liveness restarts; this does not bypass readiness. Trino startup/readiness use
+its bundled `/usr/lib/trino/bin/health-check`, which checks `starting=false`;
+HTTP 200 from `/v1/info` alone can precede catalog initialization.
 Do not expose these services beyond loopback or use this as a multi-user host.
 
 ```sh

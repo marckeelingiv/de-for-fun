@@ -60,32 +60,54 @@ def owned_command(argv, *, timeout, **kwargs):
     finally:
         # Also clean descendants when the leader exits first, or on interruption.
         # Do not reap the leader before killpg: its PID must not be reused.
+        original_error = sys.exception()
+        interrupted = None
+        # Defer OS cancellation through escalation, quiescence and leader reaping.
+        previous_mask = signal.pthread_sigmask(
+            signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         try:
-            os.killpg(process.pid, signal.SIGTERM)
-            time.sleep(0.25)
-            os.killpg(process.pid, signal.SIGKILL)
-            # SIGKILL delivery is asynchronous. Wait for owned members to stop
-            # before callers remove their staged project (zombies cannot write).
-            deadline = time.monotonic() + 2
-            while True:
-                running = False
-                for stat in Path("/proc").glob("[0-9]*/stat"):
-                    try:
-                        fields = stat.read_text().rsplit(")", 1)[1].split()
-                    except (FileNotFoundError, ProcessLookupError):
-                        continue
-                    if int(fields[2]) == process.pid and fields[0] not in ("Z", "X"):
-                        running = True
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    time.sleep(0.25)
+                except KeyboardInterrupt as error:
+                    # Also tolerate an already-dispatched interrupt at the
+                    # grace boundary; escalation must still precede reaping.
+                    interrupted = error
+                os.killpg(process.pid, signal.SIGKILL)
+                # SIGKILL delivery is asynchronous. Wait for owned members to stop
+                # before callers remove their staged project (zombies cannot write).
+                deadline = time.monotonic() + 2
+                while True:
+                    running = False
+                    for stat in Path("/proc").glob("[0-9]*/stat"):
+                        try:
+                            fields = stat.read_text().rsplit(")", 1)[1].split()
+                        except (FileNotFoundError, ProcessLookupError):
+                            continue
+                        if int(fields[2]) == process.pid and fields[0] not in ("Z", "X"):
+                            running = True
+                            break
+                    if not running:
                         break
-                if not running:
-                    break
-                if time.monotonic() >= deadline:
-                    raise OSError("Owned process group did not stop within cleanup bound.")
-                time.sleep(0.01)
-        except ProcessLookupError:
-            pass
+                    if time.monotonic() >= deadline:
+                        raise OSError("Owned process group did not stop within cleanup bound.")
+                    time.sleep(0.01)
+            except ProcessLookupError:
+                pass
+            finally:
+                process.wait(timeout=2)
         finally:
-            process.wait(timeout=2)
+            # Pending signals are delivered on unmask. Do not let a second
+            # cancellation replace the original error or an actual cleanup failure.
+            active_error = sys.exception()
+            try:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+            except KeyboardInterrupt as error:
+                if active_error is None:
+                    interrupted = error
+        if interrupted is not None and original_error is None:
+            raise interrupted
     return subprocess.CompletedProcess(argv, process.returncode)
 
 

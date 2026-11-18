@@ -345,6 +345,74 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertEqual(events, [(12345, signal.SIGTERM), (12345, signal.SIGKILL), "reap"])
         process.wait.assert_called_once_with(timeout=2)
 
+    def test_cleanup_grace_interrupt_still_escalates_checks_and_reaps(self):
+        # Reviewer's exact reproduction: exited leader + interrupt in grace sleep.
+        # Also cover a second interrupt while unwinding cancellation or timeout.
+        for original in (None, KeyboardInterrupt("original"),
+                         subprocess.TimeoutExpired(["synthetic"], 1)):
+            with self.subTest(original=original):
+                process = Mock(pid=12345, returncode=0)
+                events = []
+                interrupt = KeyboardInterrupt("grace")
+                previous_mask = {signal.SIGUSR1}
+
+                def mask(how, signals):
+                    events.append(("mask", how, signals))
+                    return previous_mask
+
+                def quiescence(*args):
+                    events.append("quiescence")
+                    return []
+
+                with patch.object(lightdash.subprocess, "Popen", return_value=process), \
+                        patch.object(lightdash.os, "waitid", return_value=object(),
+                                     side_effect=original), \
+                        patch.object(lightdash.os, "killpg",
+                                     side_effect=lambda pid, sig: events.append((pid, sig))), \
+                        patch.object(lightdash.time, "sleep", side_effect=interrupt), \
+                        patch.object(lightdash.Path, "glob", side_effect=quiescence), \
+                        patch.object(lightdash.signal, "pthread_sigmask", side_effect=mask):
+                    process.wait.side_effect = lambda **kwargs: events.append("reap")
+                    with self.assertRaises(type(original or interrupt)) as error:
+                        lightdash.owned_command(["synthetic"], timeout=1)
+                self.assertIs(error.exception, original or interrupt)
+                self.assertEqual(events, [
+                    ("mask", signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM}),
+                    (12345, signal.SIGTERM), (12345, signal.SIGKILL),
+                    "quiescence", "reap",
+                    ("mask", signal.SIG_SETMASK, previous_mask),
+                ])
+                process.wait.assert_called_once_with(timeout=2)
+
+    def test_pending_cleanup_interrupt_preserves_original_and_actual_failures(self):
+        timeout = subprocess.TimeoutExpired(["synthetic"], 1)
+        cancellation = KeyboardInterrupt("original")
+        for original, cleanup_error, reap_error in (
+            (None, None, None), (timeout, None, None), (cancellation, None, None),
+            (timeout, OSError("escalation failed"), None),
+            (None, None, subprocess.TimeoutExpired(["reap"], 2)),
+        ):
+            with self.subTest(original=original, cleanup=cleanup_error, reap=reap_error):
+                process = Mock(pid=12345, returncode=0)
+                interrupt = KeyboardInterrupt("pending signal")
+                with patch.object(lightdash.subprocess, "Popen", return_value=process), \
+                        patch.object(lightdash.os, "waitid", return_value=object(),
+                                     side_effect=original), \
+                        patch.object(lightdash.os, "killpg",
+                                     side_effect=[None, cleanup_error]), \
+                        patch.object(lightdash.time, "sleep"), \
+                        patch.object(lightdash.Path, "glob", return_value=[]), \
+                        patch.object(lightdash.signal, "pthread_sigmask",
+                                     side_effect=[set(), interrupt]) as mask:
+                    process.wait.side_effect = reap_error
+                    expected = reap_error or cleanup_error or original or interrupt
+                    with self.assertRaises(type(expected)) as error:
+                        lightdash.owned_command(["synthetic"], timeout=1)
+                self.assertIs(error.exception, expected)
+                process.wait.assert_called_once_with(timeout=2)
+                self.assertEqual(mask.call_args_list[-1].args,
+                                 (signal.SIG_SETMASK, set()))
+
 
 class TrinoProfileContractTests(unittest.TestCase):
     def test_shared_profile_matches_old_required_shape_and_installed_dbt(self):

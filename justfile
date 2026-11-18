@@ -2,6 +2,10 @@
 default:
     @just --list
 
+# Freeze all running Docker containers on this host, including unrelated stacks; retain all data.
+docker-pause:
+    docker ps --filter status=running --quiet | xargs --no-run-if-empty docker pause
+
 # Start/reuse the historical demo, check readiness, then open its tabs (never rebuild existing data).
 lesson:
     uv run --offline --no-sync python -m scripts.lesson start

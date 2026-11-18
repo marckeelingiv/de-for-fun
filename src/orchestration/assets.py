@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ from dagster import (
     AssetExecutionContext,
     AssetKey,
     AssetSelection,
+    AssetSpec,
     Config,
     ScheduleDefinition,
     asset,
@@ -17,6 +19,7 @@ from dagster_dbt import DagsterDbtTranslator, DbtCliResource, dbt_assets
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DBT_MANIFEST_PATH = PROJECT_ROOT / "dbt_project" / "target" / "manifest.json"
+DBT_MANIFEST = json.loads(DBT_MANIFEST_PATH.read_text())
 
 VERIFY_TIMEOUT = 120
 
@@ -38,6 +41,34 @@ class ProjectSandboxDbtTranslator(DagsterDbtTranslator):
         return spec
 
 
+def dashboard_specs(manifest, translator):
+    """Declare external consumers from parsed dbt exposures, never dashboard compute."""
+    return [
+        AssetSpec(
+            key=AssetKey(["exposure", exposure["package_name"], exposure["name"]]),
+            deps=[
+                translator.get_asset_key(manifest["nodes"][parent])
+                for parent in exposure["depends_on"]["nodes"]
+            ],
+            description=exposure["description"],
+            metadata={
+                **exposure.get("meta", {}),
+                "dbt_unique_id": unique_id,
+                "definition_status": "declared",
+                "deployment_status": "unverified",
+                "owner": exposure["owner"]["name"],
+            },
+            group_name="dashboard_definitions",
+        )
+        for unique_id, exposure in manifest.get("exposures", {}).items()
+        if exposure["type"] == "dashboard"
+    ]
+
+
+dbt_translator = ProjectSandboxDbtTranslator()
+external_dashboard_specs = dashboard_specs(DBT_MANIFEST, dbt_translator)
+
+
 @asset
 def minio_data_verified(context: AssetExecutionContext) -> None:
     """Verify Parquet row counts, schema integrity, and partitions in MinIO."""
@@ -56,8 +87,8 @@ def minio_data_verified(context: AssetExecutionContext) -> None:
 
 
 @dbt_assets(
-    manifest=DBT_MANIFEST_PATH,
-    dagster_dbt_translator=ProjectSandboxDbtTranslator(),
+    manifest=DBT_MANIFEST,
+    dagster_dbt_translator=dbt_translator,
 )
 def project_sandbox_dbt(
     context: AssetExecutionContext,

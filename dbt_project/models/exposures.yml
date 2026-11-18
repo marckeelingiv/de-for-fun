@@ -1,0 +1,42 @@
+version: 2
+
+exposures:
+  - name: seg_arena_dashboard
+    label: SEG arena dashboard definition
+    type: dashboard
+    description: >
+      Repository dashboard definition; deployment unverified.
+      lightdash/dashboards/seg-arena-dashboard.yml declares revenue and
+      congestion tiles. Referenced saved-chart definitions are not tracked;
+      this is not evidence of a deployed or refreshed dashboard.
+      Ownership is unconfirmed; project-maintainers is a team-level placeholder.
+    owner:
+      name: project-maintainers
+    meta:
+      repository_path: lightdash/dashboards/seg-arena-dashboard.yml
+      deployment_status: unverified
+      ownership_status: unconfirmed
+      chart_definitions_status: missing
+    depends_on:
+      - ref('mtt_dynamic_pricing')
+      - ref('mtt_arena_bottlenecks')
+
+  - name: podium_ai_merchant_dashboard
+    label: Podium AI merchant dashboard definition
+    type: dashboard
+    description: >
+      Repository dashboard definition; deployment unverified.
+      lightdash/dashboards/podium-ai-merchant-dashboard.yml declares SLA, token,
+      sentiment and interaction tiles. Referenced saved-chart definitions are
+      not tracked; this is not evidence of a deployed or refreshed dashboard.
+      Ownership is unconfirmed; project-maintainers is a team-level placeholder.
+    owner:
+      name: project-maintainers
+    meta:
+      repository_path: lightdash/dashboards/podium-ai-merchant-dashboard.yml
+      deployment_status: unverified
+      ownership_status: unconfirmed
+      chart_definitions_status: missing
+    depends_on:
+      - ref('mtt_ai_slas')
+      - ref('mtt_merchant_sentiment')

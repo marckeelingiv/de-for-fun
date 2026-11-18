@@ -113,7 +113,8 @@ def lightdash_config(url, project, dashboard):
 
 class Evidence:
     def __init__(self, root=ROOT, snapshot=None, manifest=None, label="saved local snapshot",
-                 runtime_db=None, lightdash_url="", lightdash_project="", lightdash_dashboard=""):
+                 runtime_db=None, lightdash_url="", lightdash_project="", lightdash_dashboard="",
+                 graceful_shutdown=False):
         self.root = Path(root).resolve()
         self.snapshot = Path(snapshot or self.root / "dbt_project/target/dev.duckdb").resolve()
         self.manifest_path = Path(manifest or self.root / "dbt_project/target/manifest.json").resolve()
@@ -126,6 +127,7 @@ class Evidence:
         self.processes = {}
         self.process_groups = {}
         self.closing = False
+        self.graceful_shutdown = graceful_shutdown
         self.runtime_db = Path(runtime_db).resolve() if runtime_db else None
         if self.runtime_db and (not self.runtime_db.is_relative_to(self.root / "dbt_project/target")
                                 or self.runtime_db == self.snapshot):
@@ -355,10 +357,11 @@ class Evidence:
                 pass
             finally:
                 # wait() only waits for the leader, not its surviving descendants.
-                try:
-                    os.killpg(group, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                if not self.graceful_shutdown:
+                    try:
+                        os.killpg(group, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
             process.wait(timeout=3)
             del self.process_groups[name]
             del self.processes[name]
@@ -552,6 +555,8 @@ def main():
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--label", default="saved local snapshot")
     parser.add_argument("--dagster-runtime-db", type=Path)
+    parser.add_argument("--graceful-shutdown", action="store_true",
+                        help="Never escalate owned service shutdown beyond SIGTERM")
     parser.add_argument("--serve-docs", action="store_true",
                         help="Serve only existing dbt docs UI artifacts on loopback (no API)")
     args = parser.parse_args()
@@ -565,7 +570,7 @@ def main():
                 pass
         return
     evidence = Evidence(snapshot=args.snapshot, manifest=args.manifest, label=args.label,
-                        runtime_db=args.dagster_runtime_db,
+                         runtime_db=args.dagster_runtime_db, graceful_shutdown=args.graceful_shutdown,
                         lightdash_url=os.getenv("EVIDENCE_LIGHTDASH_URL", ""),
                         lightdash_project=os.getenv("EVIDENCE_LIGHTDASH_PROJECT", ""),
                         lightdash_dashboard=os.getenv("EVIDENCE_LIGHTDASH_DASHBOARD", ""))

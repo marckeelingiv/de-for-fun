@@ -192,7 +192,7 @@ def deploy_config(env):
     return {key: env[key] for key in required}
 
 
-def run(args, root=ROOT, env=None):
+def run(args, root=ROOT, env=None, *, release=None):
     env = dict(os.environ if env is None else env)
     if args == ["lint"]:
         result = subprocess.run(
@@ -221,7 +221,12 @@ def run(args, root=ROOT, env=None):
         work = Path(directory)
         project = work / "dbt_project"
         # Old getDbtContext ignores DBT_TARGET_PATH; stage source, never saved outputs.
-        stage_project(root, project)
+        if release is None:
+            stage_project(root, project)
+        else:
+            # Same source-only isolation for lesson releases; never inherit /tmp artifacts.
+            from scripts.lesson_release import stage
+            stage(root, project, release)
         home = work / "home"
         home.mkdir()
         child_env = {
@@ -256,10 +261,106 @@ def run(args, root=ROOT, env=None):
     return 0
 
 
+def sync_lesson(config_path):
+    """Explicit lesson-only bootstrap/sync, retaining the existing CLI guards."""
+    import fcntl
+    with (config_path.parent / "lightdash.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return _sync_lesson(config_path)
+
+
+def _sync_lesson(config_path):
+    from scripts.lesson import private_file, save
+    from scripts.lesson_release import identity, verify
+    from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    config = json.loads(private_file(config_path).decode())
+    release = config["release"]
+    schema = identity(release)["analytics"]
+    key = private_file(config_path.parent / "lightdash-api-key").decode().strip()
+    if not key or any(char.isspace() for char in key):
+        raise ValueError("Supply a raw API key with just lesson-key; no login/password automation")
+    # Tool gates precede any remote mutation, including first-run project creation.
+    local_cli(ROOT)
+    local_node(ROOT)
+    if compatible_dbt(expected="1.9.11") != ROOT / "lightdash/dbt/.venv/bin":
+        raise ValueError("Use the isolated locked lightdash/dbt environment")
+    from scripts import serving_stack
+    serving_stack.verify_target(config_path.parent / "kubeconfig")
+    verify(release)
+    opener = build_opener(NoRedirect)
+
+    def api(path, body=None):
+        request = Request("http://127.0.0.1:8080/api/v1/" + path,
+                          data=json.dumps(body).encode() if body is not None else None,
+                          headers={"Authorization": "ApiKey " + key, "Content-Type": "application/json"})
+        try:
+            with opener.open(request, timeout=20) as response:
+                return json.load(response)["results"]
+        except Exception:
+            raise ValueError("Lightdash API failed; check first login/API key. Response suppressed.") from None
+
+    health = api("health")
+    if health.get("version") != VERSION or health.get("healthy") is not True:
+        raise ValueError("Unexpected/unhealthy Lightdash server; no project mutation")
+    projects = api("org/projects")
+    matches = [project for project in projects if project["name"] == "DE for Fun"]
+    if len(matches) > 1:
+        raise ValueError("Duplicate DE for Fun projects; resolve explicitly before syncing")
+    known = config.get("project_uuid")
+    if known and (len(matches) != 1 or matches[0]["projectUuid"] != known):
+        raise ValueError("Persisted DE for Fun UUID does not match the server; refusing replacement")
+    if not matches:
+        # A failed response may still have created the project. The next invocation
+        # always lists exact-name matches again; it never retries POST blindly.
+        api("org/projects", {
+            "name": "DE for Fun", "type": "DEFAULT", "dbtVersion": "v1.9",
+            "dbtConnection": {"type": "none", "target": "trino"},
+            "warehouseConnection": {"type": "trino", "host": "trino", "port": 8081,
+                                    "dbname": "hive", "schema": schema, "http_scheme": "http",
+                                    "user": "lesson_release", "password": ""},
+        })
+        matches = [project for project in api("org/projects") if project["name"] == "DE for Fun"]
+        if len(matches) != 1:
+            raise ValueError("Project creation identity uncertain; inspect Lightdash, do not retry blindly")
+    uuid = str(UUID(matches[0]["projectUuid"]))
+    config["project_uuid"] = uuid
+    save(config_path, config)  # Persist before compile/sync, including partial failure.
+    project = api(f"projects/{uuid}")
+    warehouse = project["warehouseConnection"]
+    if any(warehouse.get(k) != v for k, v in {
+        "type": "trino", "host": "trino", "port": 8081, "dbname": "hive", "schema": schema
+    }.items()):
+        raise ValueError("Existing project warehouse differs. In Lightdash settings select "
+                         f"trino:8081 / hive / {schema}; no unrelated warehouse overwritten.")
+    signature = hashlib.sha256(json.dumps({
+        "release": release,
+        "source": [(str(path.relative_to(ROOT)), hashlib.sha256(path.read_bytes()).hexdigest())
+                   for path in sorted(
+                       [ROOT / "dbt_project" / name for name in ("dbt_project.yml", "profiles.yml")]
+                       + [path for folder in ("models", "macros", "tests")
+                          for path in (ROOT / "dbt_project" / folder).rglob("*") if path.is_file()])],
+    }, sort_keys=True).encode()).hexdigest()
+    if config.get("lightdash_sync") != signature:
+        env = dict(os.environ, LIGHTDASH_URL="http://127.0.0.1:8080",
+                   LIGHTDASH_PROJECT=uuid, LIGHTDASH_API_KEY=key)
+        run(["deploy", "--target", "trino"], env=env, release=release)
+        config["lightdash_sync"] = signature
+        save(config_path, config)
+    print("DE for Fun identity/warehouse checked; schema sync current. No content published.")
+
+
 def main():
     # Route external termination through the same owned-process cleanup as Ctrl-C.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "lesson-sync":
+            sync_lesson(Path(sys.argv[2]).resolve())
+            return 0
         return run(sys.argv[1:])
     except ValueError as error:
         print(str(error), file=sys.stderr)

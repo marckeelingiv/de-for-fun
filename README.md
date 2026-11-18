@@ -1,5 +1,10 @@
 # Project Sandbox: Decoupled Storage & Compute Data Stack
 
+**Local lesson convenience:** [one-time explicit setup and private API key](docs/lesson.md),
+then `just lesson`, `just lesson-stop`, or explicit `just lesson-rebuild` from this
+checkout. Plain `just` lists commands. Reuses the verified historical generated
+demo release; no live-ingestion, chart publication or production-readiness claim.
+
 Project Sandbox is a local-first, production-grade data engineering stack designed to simulate and aggregate high-volume enterprise workloads. 
 
 The architecture decouples the storage layer from the compute layer by leveraging an S3-compatible object store (**MinIO**) as a data lakehouse. It processes partitioned Parquet data via **DuckDB** and runs modular transformations via **dbt**, orchestrated by **Dagster**. The transformed metrics are exposed to AI workflows using **Lightdash** and a custom **Model Context Protocol (MCP)** server.

@@ -16,6 +16,7 @@ KEYS = {"POSTGRES_PASSWORD", "PGCONNECTIONURI", "LIGHTDASH_SECRET",
 
 
 def run(*args, **kwargs):
+    kwargs.setdefault("timeout", 660)  # Outer bound includes the longest 600s rollout.
     return subprocess.run(args, check=True, text=True, **kwargs)
 
 

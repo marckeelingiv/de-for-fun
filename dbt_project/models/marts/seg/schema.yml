@@ -63,12 +63,12 @@ models:
     config:
       meta:
         metrics:
-          total_revenue:
+          total_revenue_sum:
             label: Total Revenue
             type: sum
             sql: ${TABLE}.total_revenue
             description: "Sum of total_revenue at the stored mart-row grain (tenant, vendor, item, hour)."
-          transaction_count:
+          transaction_count_sum:
             label: Transaction Count
             type: sum
             sql: ${TABLE}.transaction_count
@@ -76,7 +76,7 @@ models:
           sales_velocity:
             label: Sales Velocity (Revenue per Transaction)
             type: number
-            sql: ${total_revenue} / NULLIF(${transaction_count}, 0)
+            sql: ${total_revenue_sum} / NULLIF(${transaction_count_sum}, 0)
             description: "Ratio of revenue and transaction sums at the stored mart-row grain (tenant, vendor, item, hour); NULL when the aggregate denominator is zero."
     columns:
       - name: tenant_id

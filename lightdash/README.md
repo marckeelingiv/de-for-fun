@@ -13,16 +13,25 @@ The existing dbt model patches in `models/marts/{seg,podium}/schema.yml` under
 MetricFlow definitions. At 0.1575.0 the CLI does not translate modern MetricFlow
 metrics from manifest v10–v12. Native metadata therefore supplies these eight:
 
-| Explore (dbt model) | Metric | Aggregation / expression |
-| --- | --- | --- |
-| `mtt_dynamic_pricing` | `total_revenue` | sum of `total_revenue` |
-| `mtt_dynamic_pricing` | `transaction_count` | sum of `transaction_count`, not mart-row count |
-| `mtt_dynamic_pricing` | `sales_velocity` | `${total_revenue} / NULLIF(${transaction_count}, 0)` |
-| `mtt_arena_bottlenecks` | `average_dwell_time` | unweighted average of `avg_dwell_time` |
-| `mtt_arena_bottlenecks` | `arena_bottleneck_ratio` | unweighted average of `bottleneck_ratio` |
-| `mtt_merchant_sentiment` | `merchant_sentiment_score` | unweighted average of rounded/coalesced `sentiment_score`, **not** raw `avg_sentiment` |
-| `mtt_ai_slas` | `ai_sla_compliance` | unweighted average of `sla_compliance_rate` |
-| `mtt_ai_slas` | `ai_token_consumption` | sum of `total_tokens_consumed` |
+| Explore (dbt model) | Semantic metric | Native Lightdash key | Aggregation / expression |
+| --- | --- | --- | --- |
+| `mtt_dynamic_pricing` | `total_revenue` | `total_revenue_sum` | sum of `total_revenue` |
+| `mtt_dynamic_pricing` | `transaction_count` | `transaction_count_sum` | sum of `transaction_count`, not mart-row count |
+| `mtt_dynamic_pricing` | `sales_velocity` | `sales_velocity` | `${total_revenue_sum} / NULLIF(${transaction_count_sum}, 0)` |
+| `mtt_arena_bottlenecks` | `average_dwell_time` | `average_dwell_time` | unweighted average of `avg_dwell_time` |
+| `mtt_arena_bottlenecks` | `arena_bottleneck_ratio` | `arena_bottleneck_ratio` | unweighted average of `bottleneck_ratio` |
+| `mtt_merchant_sentiment` | `merchant_sentiment_score` | `merchant_sentiment_score` | unweighted average of rounded/coalesced `sentiment_score`, **not** raw `avg_sentiment` |
+| `mtt_ai_slas` | `ai_sla_compliance` | `ai_sla_compliance` | unweighted average of `sla_compliance_rate` |
+| `mtt_ai_slas` | `ai_token_consumption` | `ai_token_consumption` | sum of `total_tokens_consumed` |
+
+Only the two pricing sum keys differ from their semantic names. The pinned
+[0.1575.0 translator](https://github.com/lightdash/lightdash/blob/0.1575.0/packages/common/src/compiler/translator.ts#L531-L539)
+rejects metric/dimension key intersections within each model. Dimensions use
+physical column names; hiding them or changing display metadata is not a fix.
+The explicit mapping above preserves labels, physical inputs and aggregations;
+semantic YAML and mart SQL are unchanged. Derived native references use native
+keys. This source-contract correction is **not** actual translator/compiler
+verification; exact-version compilation remains blocked below.
 
 Labels match `metrics.yml`. Simple metric inputs/aggregations/explores resolve
 through `semantic_models.yml`. Model and column metadata use `config.meta`;
@@ -57,7 +66,8 @@ uv run --offline --no-sync python -m unittest src.test_lightdash_compatibility -
 uv run --offline --no-sync python -m src.lightdash_content
 ```
 
-The tests check source-derived parity, mutation rejection, derived dependencies,
+The tests check explicit semantic-to-native parity, metric/dimension namespace
+disjointness across all four current models, collision mutation rejection, derived dependencies,
 and synthetic in-memory DuckDB aggregation semantics (including zero denominators).
 The SQL evaluator covers only this bounded metric subset; it is not the Lightdash
 compiler or a Trino execution test. No saved warehouse is opened.

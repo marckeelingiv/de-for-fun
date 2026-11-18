@@ -13,6 +13,16 @@ from src.lightdash_content import CONTENT, missing_chart_references, require_cha
 
 
 MARTS = Path(__file__).resolve().parent.parent / "dbt_project/models/marts"
+SEMANTIC_TO_NATIVE = {
+    "total_revenue": "total_revenue_sum",
+    "transaction_count": "transaction_count_sum",
+    "sales_velocity": "sales_velocity",
+    "average_dwell_time": "average_dwell_time",
+    "arena_bottleneck_ratio": "arena_bottleneck_ratio",
+    "merchant_sentiment_score": "merchant_sentiment_score",
+    "ai_sla_compliance": "ai_sla_compliance",
+    "ai_token_consumption": "ai_token_consumption",
+}
 
 
 def load_yaml(path):
@@ -34,6 +44,16 @@ class LightdashCompatibilityTests(unittest.TestCase):
         self.semantic = load_yaml(MARTS / "semantic_models.yml")["semantic_models"]
 
     def assert_parity(self, models):
+        for model_name, model in models.items():
+            # Lightdash 0.1575.0 translator.ts keys dimensions by column.name.
+            # Hidden dimensions / display names do not bypass this intersection.
+            dimensions = {column["name"] for column in model["columns"]}
+            collisions = dimensions.intersection(model["config"]["meta"]["metrics"])
+            self.assertFalse(
+                collisions,
+                f"Lightdash 0.1575.0 metric/dimension collision in {model_name}: "
+                f"{sorted(collisions)}",
+            )
         native = {
             name: (model_name, metric)
             for model_name, model in models.items()
@@ -42,7 +62,8 @@ class LightdashCompatibilityTests(unittest.TestCase):
         self.assertEqual(len(native), sum(
             len(model["config"]["meta"]["metrics"]) for model in models.values()
         ))  # No duplicate metric names hidden by the lookup.
-        self.assertEqual(set(native), {metric["name"] for metric in self.metrics})
+        self.assertEqual(set(SEMANTIC_TO_NATIVE), {metric["name"] for metric in self.metrics})
+        self.assertEqual(set(native), set(SEMANTIC_TO_NATIVE.values()))
         measures = {}
         for semantic in self.semantic:
             model = re.fullmatch(r"ref\('(\w+)'\)", semantic["model"]).group(1)
@@ -51,7 +72,7 @@ class LightdashCompatibilityTests(unittest.TestCase):
                 measures[measure["name"]] = (model, measure)
         for metric in self.metrics:
             name = metric["name"]
-            model_name, actual = native[name]
+            model_name, actual = native[SEMANTIC_TO_NATIVE[name]]
             self.assertEqual(actual["label"], metric["label"], name)
             self.assertIn("stored mart-row grain", actual["description"], name)
             if metric["type"] == "simple":
@@ -69,15 +90,16 @@ class LightdashCompatibilityTests(unittest.TestCase):
                 dependencies = [item["name"] for item in metric["type_params"]["metrics"]]
                 expression = metric["type_params"]["expr"]
                 for dependency in dependencies:
-                    self.assertEqual(native[dependency][0], model_name)
+                    self.assertEqual(native[SEMANTIC_TO_NATIVE[dependency]][0], model_name)
                     expression = re.sub(
                         rf"\b{re.escape(dependency)}\b",
-                        lambda match: "${" + match.group() + "}", expression,
+                        lambda match: "${" + SEMANTIC_TO_NATIVE[match.group()] + "}",
+                        expression,
                     )
                 self.assertEqual(actual["type"], "number")
                 self.assertEqual(actual["sql"], expression)
                 self.assertEqual(set(re.findall(r"\$\{(\w+)\}", actual["sql"])),
-                                 set(dependencies))
+                                 {SEMANTIC_TO_NATIVE[name] for name in dependencies})
 
     def test_source_derived_parity_and_dimension_types(self):
         self.assertEqual(len(self.metrics), 8)
@@ -93,20 +115,22 @@ class LightdashCompatibilityTests(unittest.TestCase):
     def test_derived_contract_is_ratio_of_aggregate_sums(self):
         metrics = self.models["mtt_dynamic_pricing"]["config"]["meta"]["metrics"]
         self.assertEqual(metrics["sales_velocity"]["sql"],
-                         "${total_revenue} / NULLIF(${transaction_count}, 0)")
+                         "${total_revenue_sum} / NULLIF(${transaction_count_sum}, 0)")
         for name in ("total_revenue", "transaction_count"):
-            self.assertEqual(metrics[name]["type"], "sum")
+            self.assertEqual(metrics[SEMANTIC_TO_NATIVE[name]]["type"], "sum")
         sentiment = self.models["mtt_merchant_sentiment"]["config"]["meta"]["metrics"]
         self.assertEqual(sentiment["merchant_sentiment_score"]["sql"],
                          "${TABLE}.sentiment_score")
 
     def test_mutations_are_rejected(self):
         for model, name, field, value in (
-            ("mtt_dynamic_pricing", "transaction_count", "type", "count"),
+            ("mtt_dynamic_pricing", "transaction_count_sum", "type", "count"),
             ("mtt_dynamic_pricing", "sales_velocity", "sql",
-             "${total_revenue} / ${transaction_count}"),
+             "${total_revenue_sum} / ${transaction_count_sum}"),
             ("mtt_dynamic_pricing", "sales_velocity", "sql",
-             "${total_revenue} / NULLIF(${missing_count}, 0)"),
+             "${total_revenue_sum} / NULLIF(${missing_count}, 0)"),
+            ("mtt_dynamic_pricing", "sales_velocity", "sql",
+             "${total_revenue} / NULLIF(${transaction_count}, 0)"),
             ("mtt_merchant_sentiment", "merchant_sentiment_score", "sql",
              "${TABLE}.avg_sentiment"),
             ("mtt_arena_bottlenecks", "average_dwell_time", "label", "Changed"),
@@ -121,6 +145,24 @@ class LightdashCompatibilityTests(unittest.TestCase):
         mutated["mtt_dynamic_pricing"]["config"]["meta"]["metrics"]["ai_token_consumption"] = metric
         with self.assertRaises(AssertionError):
             self.assert_parity(mutated)
+        for name in ("total_revenue", "transaction_count"):
+            with self.subTest(restored_collision=name):
+                mutated = deepcopy(self.models)
+                metrics = mutated["mtt_dynamic_pricing"]["config"]["meta"]["metrics"]
+                metrics[name] = metrics.pop(SEMANTIC_TO_NATIVE[name])
+                with self.assertRaisesRegex(AssertionError, "metric/dimension collision"):
+                    self.assert_parity(mutated)
+        for model_name, model in self.models.items():
+            with self.subTest(collision_model=model_name):
+                mutated = deepcopy(self.models)
+                mutated[model_name]["columns"].append({
+                    "name": next(iter(model["config"]["meta"]["metrics"])),
+                    "config": {"meta": {"dimension": {
+                        "type": "number", "hidden": True, "name": "different_display_name",
+                    }}},
+                })
+                with self.assertRaisesRegex(AssertionError, "metric/dimension collision"):
+                    self.assert_parity(mutated)
 
     def test_synthetic_sql_semantics_from_native_expressions(self):
         # Test evaluator for this bounded native subset, NOT the old CLI compiler.
@@ -162,7 +204,8 @@ class LightdashCompatibilityTests(unittest.TestCase):
                 for name, value in expected.items():
                     with self.subTest(metric=name):
                         result = db.execute(
-                            f"select {expression(metrics, name)} from ({rows}) fixture"
+                            f"select {expression(metrics, SEMANTIC_TO_NATIVE[name])} "
+                            f"from ({rows}) fixture"
                         ).fetchone()[0]
                         self.assertAlmostEqual(float(result), value)
             metrics = self.models["mtt_dynamic_pricing"]["config"]["meta"]["metrics"]

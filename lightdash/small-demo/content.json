@@ -1,0 +1,52 @@
+{
+  "slug": "lesson-historical-demo-six-metrics",
+  "name": "Historical generated demo — six metrics (NOT LIVE)",
+  "spaceSlug": "lesson-historical-demo-20261118",
+  "updatedAt": "2026-11-18T07:00:00Z",
+  "notice": "HISTORICAL GENERATED DEMO — NOT LIVE INGESTION, customer data or production. Current-source Trino rebuild of 37,000 saved source rows; generated_at is unknown (NULL). All six original tenants are represented across two separate domains: SEG seg_001/002/003 (arena/pricing), Podium podium_001/002/003 (merchant/AI). No shared tenant or date filter is applied. SEG source events: 2025-07-12; Podium: 2024-01-01–2024-12-30. Minimum-date labels are NOT daily history; no trend is implied.",
+  "limitations": "Stored-row semantics: pricing tenant/vendor/item/hour, arena tenant/zone/beacon/hour (neither calendar-date-grained); merchant tenant/merchant; SLA tenant. Averages/rates are unweighted over mart rows, not source-event-weighted. Merchant sentiment averages rounded/coalesced sentiment_score, not raw sentiment. Tenant-safe enrichment matches 2,330/10,000 interactions; 7,670 unmatched interactions and 4,670 orphan telemetry remain. AI metrics retain all 7,000 telemetry rows. Existing global watermark, late-arrival and incremental limitations remain; 2025-only time spine does not cover Podium history.",
+  "charts": [
+    {
+      "slug": "lesson-demo-revenue",
+      "name": "SEG revenue — all 3 SEG tenants",
+      "explore": "mtt_dynamic_pricing",
+      "metric": "total_revenue_sum",
+      "description": "Historical generated demo, NOT LIVE. Sum of stored total_revenue across all SEG tenants; 2025-07-12 source events. Tenant/vendor/item/hour grain, not daily history."
+    },
+    {
+      "slug": "lesson-demo-transactions",
+      "name": "SEG transactions — all 3 SEG tenants",
+      "explore": "mtt_dynamic_pricing",
+      "metric": "transaction_count_sum",
+      "description": "Historical generated demo, NOT LIVE. Sum of transaction_count, NOT a count of mart rows. All SEG tenants; 2025-07-12 source events."
+    },
+    {
+      "slug": "lesson-demo-dwell",
+      "name": "SEG dwell seconds — unweighted mart mean",
+      "explore": "mtt_arena_bottlenecks",
+      "metric": "average_dwell_time",
+      "description": "Historical generated demo, NOT LIVE. Unweighted average of avg_dwell_time over tenant/zone/beacon/hour rows; not a ping-weighted mean. All 3 SEG tenants; 2025-07-12 source events."
+    },
+    {
+      "slug": "lesson-demo-sentiment",
+      "name": "Podium sentiment — unweighted merchant mean",
+      "explore": "mtt_merchant_sentiment",
+      "metric": "merchant_sentiment_score",
+      "description": "Historical generated demo, NOT LIVE. Unweighted average of rounded/coalesced sentiment_score across tenant/merchant rows, not raw avg_sentiment. All 3 Podium tenants; 2024 source events; tenant-safe telemetry matches 2,330/10,000 interactions."
+    },
+    {
+      "slug": "lesson-demo-sla",
+      "name": "Podium AI SLA — unweighted tenant mean",
+      "explore": "mtt_ai_slas",
+      "metric": "ai_sla_compliance",
+      "description": "Historical generated demo, NOT LIVE. Unweighted average of sla_compliance_rate across 3 Podium tenant rows; not telemetry-weighted. All 7,000 telemetry inputs retained, including 4,670 orphan telemetry rows. 2024 source events; minimum-date labels not daily history."
+    },
+    {
+      "slug": "lesson-demo-tokens",
+      "name": "Podium AI tokens — all 3 Podium tenants",
+      "explore": "mtt_ai_slas",
+      "metric": "ai_token_consumption",
+      "description": "Historical generated demo, NOT LIVE. Sum of total_tokens_consumed across all 3 Podium tenants; all 7,000 telemetry inputs retained. 2024 source events, not a live consumption rate."
+    }
+  ]
+}

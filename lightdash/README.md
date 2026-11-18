@@ -1,5 +1,10 @@
 # Lightdash local compiler compatibility — serving runtime unverified
 
+For the separately authorized 2026-11-18 isolated Trino build, see
+[SERVING_RELEASE.md](SERVING_RELEASE.md). It verifies historical demo relations,
+not an authenticated Lightdash project, schema sync or published dashboard.
+The compiler-only findings and remaining guards below retain their original scope.
+
 The declared server image is **Lightdash 0.1575.0** (`k3s/lightdash.yaml`).
 This is a source pin, not an observation of a running server. The compatibility
 direction is that exact server/CLI pair and the existing **Trino** serving path.

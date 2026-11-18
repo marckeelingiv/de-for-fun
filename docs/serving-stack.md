@@ -11,6 +11,22 @@ The declared `minio/minio:RELEASE.2024-07-16T23-46-41Z` pull currently fails
 at Docker Hub with `insufficient_scope: authorization failed`. There is no exact
 cached local copy on the inspected daemon. The fresh cluster/PVCs are retained,
 but MinIO and dependent Trino are not ready; this is not a complete stack.
+Anonymous manifest requests to the upstream-documented official alternative
+`quay.io/minio/minio:RELEASE.2024-07-16T23-46-41Z` also return HTTP 401 after
+the registry's public-token exchange. This is not evidence of a misspelled tag:
+the [official release](https://github.com/minio/minio/releases/tag/RELEASE.2024-07-16T23-46-41Z)
+exists (source commit `3535197f993dea840dcb96302ba4d883dc619097`).
+No public official container manifest/digest has been verified.
+
+The [upstream distribution notice](https://github.com/minio/minio/blob/7aac2a2c5b7c882e68c1ce017d8256be2feea27f/README.md)
+now describes community distribution as source-only and the repository as
+unmaintained. Historical official release binaries remain available, but
+are explicitly unmaintained; a binary checksum is **not** a container digest.
+Building or packaging a local container is a separate owner decision, not an
+automatic mirror fallback. Do not interpret provenance as a security approval:
+the [2025-10-15 security release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z)
+documents a later privilege-escalation fix.
+
 Before any new bootstrap, verify availability of the exact declared images.
 Do not select a newer image, silently change registries, supply guessed registry
 credentials, or replace the new cluster to fix image distribution. Restored

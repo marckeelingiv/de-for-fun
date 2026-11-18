@@ -109,6 +109,24 @@ It never runs a CLI for version preflight, consults a global CLI, uses `npx`, or
 installs anything. The local CLI, reviewed lockfile and compatible Node runtime
 are **not provisioned by this change**; this is not full transitive reproducibility.
 
+Deploy also reads installed `dbt-core` metadata in the wrapper's uv environment,
+requires stable **1.4.x–1.9.x**, checks the Core console entry point and launcher,
+and prepends that environment's bin directory for the child. Missing, unknown,
+prerelease or unsupported versions and Cloud CLI substitution fail closed before
+any CLI execution. This is a conservative compatibility gate, not launcher
+integrity certification or proof that the compiler accepts this project's YAML.
+The tracked **dbt-core 1.11.11 is unsupported: deploy remains blocked**.
+
+At exact tag [getDbtVersion.ts](https://github.com/lightdash/lightdash/blob/0.1575.0/packages/cli/src/handlers/dbt/getDbtVersion.ts),
+only Core 1.4–1.9 map directly to supported options. Core 1.3 falls back to 1.4;
+other unsupported versions fall back to the latest supported option. Normally
+this prompts; `CI === 'true'` only warns and continues (a hidden warning with
+suppressed output). Cloud CLI maps to latest with a separate experimental prompt
+also skipped in CI. This wrapper permits neither fallback nor Cloud substitution,
+regardless of inherited CI. Removing CI or choosing/upgrading a version alone
+does not establish compiler support. Compatible dbt/runtime selection and actual
+old-parser/compiler fixture validation remain separately approved, unresolved gates.
+
 - `make lightdash-lint`: local metadata/source tests, then saved-chart reference
   check. Currently fails with all sixteen missing references; not CLI `lint`,
   schema validation, or a remote request.
@@ -142,10 +160,18 @@ No port-forward or serving build is performed.
 Deploy **is a remote schema write**, may query the warehouse catalog, and old
 CLI analytics can contact remote endpoints; uv's offline flag only prevents
 dependency resolution traffic. stdin is closed, execution is limited to five
-minutes, and raw CLI stdout/stderr are suppressed rather than risk leaking
+minutes plus bounded cleanup, and raw CLI stdout/stderr are suppressed rather than risk leaking
 credentials. Temporary dbt logs are not retained. Failure/timeout warns that
 remote state may be partially changed; even success is not query/content proof.
 There is no automatic retry or rollback.
+The CLI starts in an owned session/process group. On timeout, Ctrl-C, SIGTERM,
+or leader exit, the wrapper sends group SIGTERM, waits 250 ms, then sends group
+SIGKILL, waits up to two seconds for group members to stop executing, and reaps
+the leader (another two-second bound) before temporary-directory cleanup.
+Non-child zombies are left for the host's reaper; they cannot execute or write.
+The unreaped leader anchors the group ID against PID reuse; unrelated
+groups are never signalled. This Linux/POSIX lifecycle is not an adversarial
+sandbox against programs deliberately escaping their process group.
 
 The Trino profile keeps default `dev` and existing `method: none`. The port's
 fallback is now a string accepted by the old templater; explicit `http_scheme`
@@ -163,9 +189,11 @@ a connection test or permission to weaken/change authentication.
    cannot use the host's `localhost` endpoint. Do not start/reinitialize services
    as a compatibility shortcut.
 2. Provision an exact project-local `@lightdash/cli` **0.1575.0**, reviewed
-   lockfile and compatible runtime only with install approval. No global CLI
-   fallback or shim repair. Metadata checks do not establish package integrity,
-   transitive reproducibility, Node compatibility or actual server version.
+    lockfile and compatible runtime only with install approval. No global CLI
+    fallback or shim repair. Metadata checks do not establish package integrity,
+    transitive reproducibility, Node compatibility or actual server version.
+    Resolve the current unsupported dbt 1.11.11/compiler gate explicitly; do not
+    silently downgrade dbt, upgrade Lightdash, substitute Cloud CLI or enable fallback.
 3. Validate shared profile rendering with the exact provisioned old parser as
    part of compiler verification. Installed dbt credential validation alone does
    not prove old-parser execution. The default dbt target remains `dev`.

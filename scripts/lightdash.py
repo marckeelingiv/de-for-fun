@@ -1,12 +1,16 @@
 """Guarded 0.1575.0 command surface; no install or implicit user context."""
 
 import json
+from importlib import metadata
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -15,6 +19,74 @@ from src.lightdash_content import require_chart_references
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "0.1575.0"
+
+
+def compatible_dbt():
+    """Metadata/launcher gate only, not compiler certification or dbt execution."""
+    message = ("Deploy blocked: Lightdash 0.1575.0 requires reviewed dbt-core "
+               "1.4–1.9; current dbt/compiler compatibility is unresolved. "
+               "Cloud CLI substitution and unsupported-version fallback are forbidden.")
+    try:
+        core = metadata.distribution("dbt-core")
+        if not re.fullmatch(r"1\.[4-9]\.\d+", core.version):
+            raise ValueError(message)
+        entries = [entry for entry in core.entry_points
+                   if entry.group == "console_scripts" and entry.name == "dbt"]
+        if len(entries) != 1 or entries[0].value != "dbt.cli.main:cli":
+            raise ValueError(message)
+        # uv prepends this environment's bin directory. Refuse a replaced Cloud
+        # launcher even if dbt-core metadata is still installed alongside it.
+        binary = Path(sys.executable).parent / "dbt"
+        launcher = binary.read_text()
+        if (not os.access(binary, os.X_OK)
+                or "from dbt.cli.main import cli" not in launcher
+                or "sys.exit(cli())" not in launcher):
+            raise ValueError(message)
+    except (metadata.PackageNotFoundError, OSError, UnicodeError):
+        raise ValueError(message) from None
+    return binary.parent
+
+
+def owned_command(argv, *, timeout, **kwargs):
+    """Linux/POSIX: retain the unreaped leader as the owned group ID anchor."""
+    process = subprocess.Popen(argv, start_new_session=True, **kwargs)
+    try:
+        deadline = time.monotonic() + timeout
+        while os.waitid(os.P_PID, process.pid,
+                        os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            time.sleep(0.05)
+    finally:
+        # Also clean descendants when the leader exits first, or on interruption.
+        # Do not reap the leader before killpg: its PID must not be reused.
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            time.sleep(0.25)
+            os.killpg(process.pid, signal.SIGKILL)
+            # SIGKILL delivery is asynchronous. Wait for owned members to stop
+            # before callers remove their staged project (zombies cannot write).
+            deadline = time.monotonic() + 2
+            while True:
+                running = False
+                for stat in Path("/proc").glob("[0-9]*/stat"):
+                    try:
+                        fields = stat.read_text().rsplit(")", 1)[1].split()
+                    except (FileNotFoundError, ProcessLookupError):
+                        continue
+                    if int(fields[2]) == process.pid and fields[0] not in ("Z", "X"):
+                        running = True
+                        break
+                if not running:
+                    break
+                if time.monotonic() >= deadline:
+                    raise OSError("Owned process group did not stop within cleanup bound.")
+                time.sleep(0.01)
+        except ProcessLookupError:
+            pass
+        finally:
+            process.wait(timeout=2)
+    return subprocess.CompletedProcess(argv, process.returncode)
 
 
 def local_cli(root):
@@ -77,6 +149,7 @@ def run(args, root=ROOT, env=None):
 
     config = deploy_config(env)
     binary = local_cli(root)  # Metadata only: even `--version` can touch user config.
+    dbt_bin = compatible_dbt()
     with tempfile.TemporaryDirectory(prefix="lightdash-", dir="/tmp/opencode") as directory:
         work = Path(directory)
         project = work / "dbt_project"
@@ -94,21 +167,22 @@ def run(args, root=ROOT, env=None):
         }
         child_env.update(config)
         child_env.update({
+            "PATH": str(dbt_bin) + os.pathsep + env.get("PATH", ""),
             "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
             "DBT_TARGET_PATH": str(project / "target"),
             "DBT_LOG_PATH": str(work / "logs"),
             "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
         })
         try:
-            result = subprocess.run(
+            result = owned_command(
                 ["uv", "run", "--offline", "--no-sync", str(binary), "deploy",
                  "--project-dir", str(project), "--profiles-dir", str(project),
                  "--target", "trino", "--use-dbt-list", "false"],
                 cwd=root, env=child_env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=300, check=False,
+                timeout=300,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired, KeyboardInterrupt):
             raise ValueError("Deploy failed or timed out; remote schema may be partially changed. Raw CLI output suppressed to protect secrets.") from None
         if result.returncode:
             raise ValueError("Deploy failed; remote schema may be partially changed. Raw CLI output suppressed to protect secrets.")
@@ -117,6 +191,8 @@ def run(args, root=ROOT, env=None):
 
 
 def main():
+    # Route external termination through the same owned-process cleanup as Ctrl-C.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         return run(sys.argv[1:])
     except ValueError as error:

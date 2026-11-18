@@ -1,14 +1,19 @@
-"""Offline command tests: fixture tools only; subprocess never executes a CLI."""
+"""Offline fixtures/mocks and harmless synthetic processes; never execute a CLI."""
 
 from contextlib import redirect_stdout
 from contextvars import Context
 import io
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from dbt.adapters.trino.connections import HttpScheme, TrinoCredentialsFactory
 from dbt.config.renderer import ProfileRenderer
@@ -42,6 +47,13 @@ class LightdashCommandTests(unittest.TestCase):
         self.call = self.subprocess.start()
         self.addCleanup(self.subprocess.stop)
         self.call.return_value = subprocess.CompletedProcess([], 0)
+        self.owned = patch.object(lightdash, "owned_command")
+        self.deploy_call = self.owned.start()
+        self.addCleanup(self.owned.stop)
+        self.deploy_call.return_value = subprocess.CompletedProcess([], 0)
+        self.dbt = patch.object(lightdash, "compatible_dbt", return_value=Path("/fixture/bin"))
+        self.dbt.start()
+        self.addCleanup(self.dbt.stop)
 
     def tool(self, version=lightdash.VERSION):
         package = self.root / "lightdash/node_modules/@lightdash/cli"
@@ -73,6 +85,7 @@ class LightdashCommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "project-local"):
             self.run_command(["deploy", "--target", "trino"])
         self.call.assert_not_called()
+        self.deploy_call.assert_not_called()
 
     def test_untrusted_binary_and_escaping_entry_are_rejected(self):
         binary = self.tool()
@@ -88,6 +101,7 @@ class LightdashCommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "escapes"):
             self.run_command(["deploy", "--target", "trino"])
         self.call.assert_not_called()
+        self.deploy_call.assert_not_called()
 
     def test_explicit_configuration_required_without_values_in_errors(self):
         self.tool()
@@ -109,6 +123,7 @@ class LightdashCommandTests(unittest.TestCase):
             self.assertNotIn("secret-do-not-log", str(error.exception))
             self.env[key] = original
         self.call.assert_not_called()
+        self.deploy_call.assert_not_called()
 
     def test_unsupported_or_ambiguous_arguments_never_execute(self):
         for args in (
@@ -121,10 +136,12 @@ class LightdashCommandTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaisesRegex(ValueError, "Unsupported"):
                 self.run_command(args)
         self.call.assert_not_called()
+        self.deploy_call.assert_not_called()
 
     def test_deploy_fixed_argv_isolated_context_and_artifacts(self):
         binary = self.tool()
         self.env.update({
+            "CI": "true",
             "LIGHTDASH_PROXY_AUTHORIZATION": "do-not-inherit",
             "DBT_TARGET": "dev", "DBT_PROFILES_DIR": "/saved",
             "DBT_TARGET_PATH": "/saved/target", "DBT_LOG_PATH": "/saved/logs",
@@ -146,6 +163,8 @@ class LightdashCommandTests(unittest.TestCase):
             self.assertEqual(env["DBT_TARGET_PATH"], str(project / "target"))
             self.assertTrue(Path(env["DBT_LOG_PATH"]).is_relative_to(project.parent))
             self.assertEqual(env["DBT_SEND_ANONYMOUS_USAGE_STATS"], "false")
+            self.assertEqual(env["CI"], "true")  # Safety is the version gate, not CI stripping.
+            self.assertEqual(env["PATH"], "/fixture/bin:/fixture/bin")
             self.assertTrue(Path(env["HOME"]).is_dir())
             self.assertFalse((Path(env["HOME"]) / ".config/lightdash/config.yaml").exists())
             self.assertNotIn("LIGHTDASH_PROXY_AUTHORIZATION", env)
@@ -162,11 +181,11 @@ class LightdashCommandTests(unittest.TestCase):
             self.assertEqual(kwargs["cwd"], self.root)
             return subprocess.CompletedProcess(argv, 0)
 
-        self.call.side_effect = inspect_call
+        self.deploy_call.side_effect = inspect_call
         with redirect_stdout(io.StringIO()):
             self.assertEqual(self.run_command(["deploy", "--target", "trino"]), 0)
-        self.call.assert_called_once()
-        argv = self.call.call_args.args[0]
+        self.deploy_call.assert_called_once()
+        argv = self.deploy_call.call_args.args[0]
         self.assertFalse(Path(argv[argv.index("--project-dir") + 1]).exists())
         for name in ("target", "logs"):
             self.assertEqual((self.root / "dbt_project" / name / "sentinel").read_text(),
@@ -179,11 +198,24 @@ class LightdashCommandTests(unittest.TestCase):
             subprocess.TimeoutExpired(["secret-do-not-log"], 300, output="secret-do-not-log"),
             OSError("secret-do-not-log"),
         ):
-            self.call.side_effect = failure if isinstance(failure, Exception) else None
-            self.call.return_value = failure
+            self.deploy_call.side_effect = failure if isinstance(failure, Exception) else None
+            self.deploy_call.return_value = failure
             with self.assertRaisesRegex(ValueError, "partially changed") as error:
                 self.run_command(["deploy", "--target", "trino"])
             self.assertNotIn("secret-do-not-log", str(error.exception))
+
+    def test_inherited_ci_cannot_bypass_unsupported_dbt_gate(self):
+        self.tool()
+        self.dbt.stop()
+        with patch.object(lightdash.metadata, "distribution") as distribution:
+            distribution.return_value.version = "1.11.11"
+            for ci in ("true", "false"):
+                self.env["CI"] = ci
+                with self.subTest(ci=ci), \
+                        self.assertRaisesRegex(ValueError, "compatibility is unresolved"):
+                    self.run_command(["deploy", "--target", "trino"])
+        self.call.assert_not_called()
+        self.deploy_call.assert_not_called()
 
     def test_publication_blocked_before_cli_even_with_resolved_slugs(self):
         with self.assertRaisesRegex(ValueError, "16 unresolved"):
@@ -198,6 +230,7 @@ class LightdashCommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "shape and compiled field readiness"):
             self.run_command(["upload"])
         self.call.assert_not_called()
+        self.deploy_call.assert_not_called()
 
     def test_lint_is_only_local_source_tests_and_content_check(self):
         with self.assertRaisesRegex(ValueError, "16 unresolved"):
@@ -206,6 +239,111 @@ class LightdashCommandTests(unittest.TestCase):
             "uv", "run", "--offline", "--no-sync", "python", "-m", "unittest",
             "src.test_lightdash_compatibility", "-v",
         ])
+
+
+class DbtCompatibilityGateTests(unittest.TestCase):
+    def test_exact_supported_core_range_and_cloud_launcher_rejection(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            binary = Path(directory) / "dbt"
+            binary.write_text("from dbt.cli.main import cli\nsys.exit(cli())\n")
+            binary.chmod(0o700)
+            core = Mock(entry_points=[SimpleNamespace(
+                group="console_scripts", name="dbt", value="dbt.cli.main:cli")])
+            with patch.object(lightdash.metadata, "distribution", return_value=core), \
+                    patch.object(lightdash.sys, "executable", str(Path(directory) / "python")), \
+                    patch.dict(os.environ, {"CI": "true"}):
+                for version in ("1.4.0", "1.5.9", "1.6.0", "1.7.0", "1.8.0", "1.9.99"):
+                    with self.subTest(supported=version):
+                        core.version = version
+                        self.assertEqual(lightdash.compatible_dbt(), Path(directory))
+                for version in ("1.3.9", "1.10.0", "1.11.11", "2.0.0", "1.9.0rc1", "garbage"):
+                    with self.subTest(unsupported=version):
+                        core.version = version
+                        with self.assertRaisesRegex(ValueError, "fallback are forbidden"):
+                            lightdash.compatible_dbt()
+                core.version = "1.9.0"
+                binary.write_text("from dbt_cloud.cli import cli\nsys.exit(cli())\n")
+                with self.assertRaisesRegex(ValueError, "Cloud CLI substitution"):
+                    lightdash.compatible_dbt()
+                binary.unlink()
+                with self.assertRaisesRegex(ValueError, "Deploy blocked"):
+                    lightdash.compatible_dbt()
+
+    def test_missing_core_and_wrong_entrypoint_fail_closed(self):
+        with patch.object(lightdash.metadata, "distribution",
+                          side_effect=lightdash.metadata.PackageNotFoundError):
+            with self.assertRaisesRegex(ValueError, "Deploy blocked"):
+                lightdash.compatible_dbt()
+        with patch.object(lightdash.metadata, "distribution") as distribution:
+            distribution.return_value.version = "1.9.0"
+            distribution.return_value.entry_points = []
+            with self.assertRaisesRegex(ValueError, "Deploy blocked"):
+                lightdash.compatible_dbt()
+
+
+class OwnedProcessTests(unittest.TestCase):
+    def test_timeout_and_early_leader_exit_kill_children_without_late_writes(self):
+        # Only synthetic stdlib children. An unrelated process must survive.
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"]) as unrelated:
+            try:
+                for early_exit in (False, True):
+                    with self.subTest(early_exit=early_exit), \
+                            tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+                        work = Path(directory)
+                        child_code = (
+                            "import os, pathlib, signal, time; "
+                            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                            f"pathlib.Path({str(work / 'pid')!r}).write_text(str(os.getpid())); "
+                            "time.sleep(1.5); "
+                            f"pathlib.Path({str(work / 'late')!r}).write_text('orphan write'); "
+                            "time.sleep(5)"
+                        )
+                        parent_code = (
+                            "import pathlib, subprocess, sys, time; "
+                            f"subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+                            f"p = pathlib.Path({str(work / 'pid')!r}); "
+                            "deadline = time.monotonic() + 2\n"
+                            "while not p.exists() and time.monotonic() < deadline: time.sleep(.01)\n"
+                            + ("" if early_exit else "time.sleep(5)\n")
+                        )
+                        start = time.monotonic()
+                        kwargs = dict(timeout=0.5, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        if early_exit:
+                            self.assertEqual(lightdash.owned_command(
+                                [sys.executable, "-c", parent_code], **kwargs).returncode, 0)
+                        else:
+                            with self.assertRaises(subprocess.TimeoutExpired):
+                                lightdash.owned_command(
+                                    [sys.executable, "-c", parent_code], **kwargs)
+                        self.assertLess(time.monotonic() - start, 3)
+                        pid = int((work / "pid").read_text())
+                        # Non-child zombies may await the host's init reaper;
+                        # neither zombies nor absent processes can write.
+                        stat = Path(f"/proc/{pid}/stat")
+                        if stat.exists():
+                            self.assertEqual(stat.read_text().split()[2], "Z")
+                        time.sleep(1.6)
+                        self.assertFalse((work / "late").exists())
+                        self.assertIsNone(unrelated.poll())
+            finally:
+                unrelated.kill()
+                unrelated.wait(timeout=2)
+
+    def test_interruption_terminates_group_before_reaping_leader(self):
+        process = Mock(pid=12345, returncode=-signal.SIGKILL)
+        events = []
+        with patch.object(lightdash.subprocess, "Popen", return_value=process) as popen, \
+                patch.object(lightdash.os, "waitid", side_effect=KeyboardInterrupt), \
+                patch.object(lightdash.os, "killpg",
+                             side_effect=lambda pid, sig: events.append((pid, sig))), \
+                patch.object(lightdash.time, "sleep"):
+            process.wait.side_effect = lambda **kwargs: events.append("reap")
+            with self.assertRaises(KeyboardInterrupt):
+                lightdash.owned_command(["synthetic"], timeout=1)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        self.assertEqual(events, [(12345, signal.SIGTERM), (12345, signal.SIGKILL), "reap"])
+        process.wait.assert_called_once_with(timeout=2)
 
 
 class TrinoProfileContractTests(unittest.TestCase):

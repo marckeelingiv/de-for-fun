@@ -29,8 +29,8 @@ data:
     fs.native-local.enabled=true
     fs.native-s3.enabled=true
     s3.endpoint=http://minio:9000
-    s3.aws-access-key=minioadmin
-    s3.aws-secret-key=minioadmin
+    s3.aws-access-key=${ENV:MINIO_ROOT_USER}
+    s3.aws-secret-key=${ENV:MINIO_ROOT_PASSWORD}
     s3.path-style-access=true
     s3.region=us-east-1
 ---
@@ -43,6 +43,8 @@ metadata:
     app: trino
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: trino
@@ -59,7 +61,7 @@ spec:
         - name: prepare-trino-data
           image: rancher/mirrored-library-busybox:1.36.1
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "mkdir -p /data/trino/metastore && chmod -R 777 /data/trino"]
+          command: ["sh", "-c", "mkdir -p /data/trino/metastore && chown -R 1000:1000 /data/trino && chmod 700 /data/trino"]
           volumeMounts:
             - mountPath: /data/trino
               name: trino-data
@@ -67,9 +69,26 @@ spec:
         - name: trino
           image: trinodb/trino:477
           imagePullPolicy: IfNotPresent
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: serving-credentials
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: serving-credentials
+                  key: MINIO_ROOT_PASSWORD
           ports:
             - containerPort: 8080
               name: http
+          startupProbe:
+            httpGet:
+              path: /v1/info
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /v1/info
@@ -109,7 +128,21 @@ spec:
           configMap:
             name: trino-config
         - name: trino-data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: trino-data-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: trino-data-pvc
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
 ---
 apiVersion: v1
 kind: Service
@@ -119,7 +152,7 @@ metadata:
   labels:
     app: trino
 spec:
-  type: LoadBalancer
+  type: ClusterIP
   ports:
     - port: 8081
       targetPort: 8080

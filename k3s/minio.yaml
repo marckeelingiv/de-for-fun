@@ -20,6 +20,8 @@ metadata:
     app: minio
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: minio
@@ -39,9 +41,15 @@ spec:
             - :9001
           env:
             - name: MINIO_ROOT_USER
-              value: minioadmin
+              valueFrom:
+                secretKeyRef:
+                  name: serving-credentials
+                  key: MINIO_ROOT_USER
             - name: MINIO_ROOT_PASSWORD
-              value: minioadmin
+              valueFrom:
+                secretKeyRef:
+                  name: serving-credentials
+                  key: MINIO_ROOT_PASSWORD
           ports:
             - containerPort: 9000
               name: minio-api
@@ -82,7 +90,7 @@ metadata:
   labels:
     app: minio
 spec:
-  type: LoadBalancer
+  type: ClusterIP
   ports:
     - name: api
       port: 9000

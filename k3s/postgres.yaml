@@ -20,6 +20,8 @@ metadata:
     app: postgres
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: postgres
@@ -38,7 +40,10 @@ spec:
             - name: POSTGRES_USER
               value: postgres
             - name: POSTGRES_PASSWORD
-              value: postgresadmin
+              valueFrom:
+                secretKeyRef:
+                  name: serving-credentials
+                  key: POSTGRES_PASSWORD
           ports:
             - containerPort: 5432
               name: postgres
@@ -76,7 +81,7 @@ metadata:
   labels:
     app: postgres
 spec:
-  type: LoadBalancer
+  type: ClusterIP
   ports:
     - port: 5432
       targetPort: 5432

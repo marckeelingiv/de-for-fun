@@ -415,6 +415,45 @@ class OwnedProcessTests(unittest.TestCase):
 
 
 class TrinoProfileContractTests(unittest.TestCase):
+    def test_staging_lowers_only_column_metadata_and_rejects_ambiguity(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            root = Path(directory)
+            source = root / "dbt_project"
+            source.mkdir()
+            for name in ("dbt_project.yml", "profiles.yml"):
+                (source / name).write_text("name: fixture\n")
+            for name in ("models", "macros", "tests"):
+                (source / name).mkdir()
+            path = source / "models/schema.yml"
+            model = {"name": "fixture", "config": {"meta": {"metrics": {}}},
+                     "columns": [{"name": "amount", "config": {
+                         "meta": {"dimension": {"type": "number"}}, "tags": ["keep"]}}]}
+            path.write_text(yaml.safe_dump({"models": [model]}))
+            before = path.read_bytes()
+            staged = root / "staged"
+            lightdash.stage_project(root, staged)
+            actual = yaml.safe_load((staged / "models/schema.yml").read_text())["models"][0]
+            self.assertEqual(actual["config"], model["config"])
+            self.assertEqual(actual["columns"][0]["meta"], {"dimension": {"type": "number"}})
+            self.assertEqual(actual["columns"][0]["config"], {"tags": ["keep"]})
+            self.assertEqual(path.read_bytes(), before)
+            model["columns"][0]["meta"] = {"dimension": {"type": "string"}}
+            path.write_text(yaml.safe_dump({"models": [model]}))
+            with self.assertRaisesRegex(ValueError, "Ambiguous column metadata"):
+                lightdash.stage_project(root, root / "ambiguous")
+
+    def test_isolated_node_has_no_global_or_wrong_checksum_fallback(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, "no PATH fallback"):
+                lightdash.local_node(root)
+            binary = root / f"lightdash/.tools/node-v{lightdash.NODE_VERSION}-linux-x64/bin/node"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("not-node")
+            binary.chmod(0o700)
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                lightdash.local_node(root)
+
     def test_shared_profile_matches_old_required_shape_and_installed_dbt(self):
         # Mirrors the documented old parser's string fallback contract; not a
         # substitute for running the provisioned Nunjucks/AJV compiler.

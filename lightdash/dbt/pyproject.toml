@@ -1,0 +1,8 @@
+[project]
+name = "lightdash-dbt-tools"
+version = "0.0.0"
+requires-python = "==3.13.*"
+dependencies = [
+    "dbt-core==1.9.11",
+    "dbt-trino==1.9.3",
+]

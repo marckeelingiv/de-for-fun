@@ -31,3 +31,7 @@ slides/node_modules/
 slides/dist/
 slides/.slidev/
 slides/*.pdf
+
+# Isolated Lightdash development tools
+lightdash/node_modules/
+lightdash/.tools/

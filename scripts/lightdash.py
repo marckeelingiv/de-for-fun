@@ -1,6 +1,7 @@
 """Guarded 0.1575.0 command surface; no install or implicit user context."""
 
 import json
+import hashlib
 from importlib import metadata
 import os
 from pathlib import Path
@@ -14,11 +15,49 @@ import time
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import yaml
+
 from src.lightdash_content import require_chart_references
 
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "0.1575.0"
+NODE_VERSION = "22.23.5"
+
+
+def stage_project(root, project):
+    """Copy source only; lower column config.meta for dbt 1.9, not saved artifacts."""
+    project.mkdir()
+    for name in ("dbt_project.yml", "profiles.yml"):
+        shutil.copyfile(root / "dbt_project" / name, project / name)
+    for name in ("models", "macros", "tests"):
+        shutil.copytree(root / "dbt_project" / name, project / name)
+    for path in (project / "models").rglob("*.yml"):
+        source = yaml.safe_load(path.read_text())
+        changed = False
+        for model in (source or {}).get("models", []):
+            for column in model.get("columns", []):
+                config = column.get("config", {})
+                if "meta" in config:
+                    if "meta" in column:
+                        raise ValueError("Ambiguous column metadata; compatibility staging refused.")
+                    column["meta"] = config.pop("meta")
+                    if not config:
+                        column.pop("config")
+                    changed = True
+        if changed:
+            path.write_text(yaml.safe_dump(source, sort_keys=False))
+
+
+def local_node(root):
+    binary = root / f"lightdash/.tools/node-v{NODE_VERSION}-linux-x64/bin/node"
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise ValueError(f"Provision the isolated Node {NODE_VERSION} runtime; no PATH fallback.")
+    with binary.open("rb") as source:
+        checksum = hashlib.file_digest(source, "sha256").hexdigest()
+    if checksum != "2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd":
+        raise ValueError("Isolated Linux x64 Node runtime checksum mismatch.")
+    return binary
 
 
 def compatible_dbt():
@@ -176,11 +215,7 @@ def run(args, root=ROOT, env=None):
         work = Path(directory)
         project = work / "dbt_project"
         # Old getDbtContext ignores DBT_TARGET_PATH; stage source, never saved outputs.
-        project.mkdir()
-        for name in ("dbt_project.yml", "profiles.yml"):
-            shutil.copyfile(root / "dbt_project" / name, project / name)
-        for name in ("models", "macros", "tests"):
-            shutil.copytree(root / "dbt_project" / name, project / name)
+        stage_project(root, project)
         home = work / "home"
         home.mkdir()
         child_env = {

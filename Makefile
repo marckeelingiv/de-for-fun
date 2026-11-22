@@ -1,6 +1,31 @@
 ROWS ?= 100000
+.DEFAULT_GOAL := help
 EVIDENCE_ARGS ?=
 SERVING_KUBECONFIG ?= /tmp/opencode/de-for-fun-serving/kubeconfig
+LESSON_STUDIO_DIR ?= $(abspath ../lesson-studio)
+LESSON_SNAPSHOT ?= $(CURDIR)/dbt_project/target/dev.duckdb
+LESSON_MANIFEST ?= $(CURDIR)/dbt_project/target/manifest.json
+
+.PHONY: demo lesson lesson-stop lesson-rebuild lesson-setup lesson-key lesson-check lesson-test lesson-docs
+
+demo: lesson
+
+lesson:
+	@test -f dbt_project/target/index.html -a -f dbt_project/target/catalog.json || $(MAKE) lesson-docs
+	@uv run --offline --no-sync python -m scripts.lesson start
+
+lesson-stop lesson-rebuild lesson-key lesson-check:
+	@uv run --offline --no-sync python -m scripts.lesson $(patsubst lesson-%,%,$@)
+
+# Reuse the saved manifest; do not compile or rebuild the historical snapshot.
+lesson-docs:
+	@DUCKDB_PATH="$(LESSON_SNAPSHOT)" uv run --offline --no-sync dbt docs generate --no-compile --project-dir dbt_project --profiles-dir dbt_project
+
+lesson-setup:
+	@uv run --offline --no-sync python -m scripts.lesson setup --studio "$(LESSON_STUDIO_DIR)" --snapshot "$(LESSON_SNAPSHOT)" --manifest "$(LESSON_MANIFEST)"
+
+lesson-test:
+	@uv run --offline --no-sync python -m unittest src.test_lesson src.test_lightdash_commands -v
 
 .PHONY: serving-create serving-deploy serving-check test-serving
 
@@ -22,6 +47,12 @@ test-serving:
 
 help:
 	@echo "Available commands:"
+	@echo "  make demo          - Ready the lesson stack and open Studio, Dagster, dbt docs and Lightdash dashboards"
+	@echo "  make lesson-setup  - Save Studio/snapshot/manifest paths (see docs/lesson.md)"
+	@echo "  make lesson-key    - Securely enter your Lightdash API key after first login"
+	@echo "  make lesson        - Start/reuse the historical demo and open recording reference tabs"
+	@echo "  make lesson-check/stop/rebuild - Check, gracefully stop, or explicitly rebuild the demo"
+	@echo "  make lesson-docs   - Generate dbt docs from the saved manifest without rebuilding data"
 	@echo "  make serving-create/deploy/check - Safe local serving-only lifecycle (see docs/serving-stack.md)"
 	@echo "  make test-serving  - Serving lifecycle safety tests (no infrastructure)"
 	@echo "  make evidence-server - Serve read-only snapshot API on loopback :4174 (EVIDENCE_ARGS=...)"

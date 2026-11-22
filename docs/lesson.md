@@ -1,5 +1,42 @@
 # One-command local lesson
 
+From this checkout, use **`make demo`** (alias: `make lesson`). It prepares missing
+dbt docs using the saved manifest, starts/reuses the serving stack, waits for the
+UIs, then opens your default browser to:
+
+- Lesson Studio's evidence desk (`127.0.0.1:4173/dashboard.html`).
+- Dagster's asset graph (`127.0.0.1:3000/asset-groups`).
+- dbt docs (`127.0.0.1:8085`).
+- Lightdash's project home and every existing dashboard in the configured project.
+
+First-time local path setup (defaults shown; override these Make variables for
+another checkout or historical snapshot):
+
+```sh
+make lesson-setup LESSON_STUDIO_DIR=/home/marc/dev/lesson-studio \
+  LESSON_SNAPSHOT=/home/marc/dev/de-for-fun/dbt_project/target/dev.duckdb \
+  LESSON_MANIFEST=/home/marc/dev/de-for-fun/dbt_project/target/manifest.json
+make lesson-key       # after the first Lightdash login; enter your personal API key
+make demo
+make lesson-check    # read-only release verification
+make lesson-stop     # retain data for the next recording
+```
+
+Installed prerequisites and the pinned Lightdash tooling described below are
+required. Studio must include `lesson_studio/dashboard.html`; its UI and recording
+code stay in the standalone Lesson Studio repository. Existing private setup is
+retained; `lesson-setup` refuses to overwrite it. If a checkout moves, update only
+its path in the private `config.json`, preserving release identity and source hashes.
+
+`make lesson-docs` explicitly regenerates the catalog and docs UI with
+`dbt docs generate --no-compile`; it does not build models. Normal startup runs
+this only when the docs UI or catalog is missing. It requires the existing manifest
+and a readable snapshot. `make lesson-rebuild` remains a separate explicit action.
+Opening existing Lightdash dashboards does not create or publish charts. Browser
+login may still be needed; startup cannot bypass it or guarantee chart rendering.
+
+## Optional just commands
+
 Run **`just` in this DE for Fun checkout**, not in an arbitrary directory.
 Default `just` only lists recipes. `just` itself must already be installed; no
 recipe installs global tools or changes your CLI contexts.
@@ -99,8 +136,8 @@ file aside before `lesson-key`; it never silently overwrites it.
    Dagster requires that manifest and a separate worktree runtime DB. Missing
    artifacts fail with their names; no implicit source snapshot rebuild or
    docs/catalog generation. Follow [evidence-dashboard.md](evidence-dashboard.md).
-6. Waits for all local UIs, then opens desk, Dagster, docs and the real project
-   home. No charts/dashboard publication, schedules or fake business answers.
+6. Waits for all local UIs, then opens desk, Dagster, docs, the real project
+   home and all its existing dashboards. No charts/dashboard publication, schedules or fake business answers.
    Snapshot evidence and rebuilt Trino serving remain explicitly distinct.
 
 For headless use: `uv run --offline --no-sync python -m scripts.lesson start --no-open`.

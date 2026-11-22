@@ -1,8 +1,8 @@
 # Project Sandbox: Decoupled Storage & Compute Data Stack
 
 **Local lesson convenience:** [one-time explicit setup and private API key](docs/lesson.md),
-then `just lesson`, `just lesson-stop`, or explicit `just lesson-rebuild` from this
-checkout. Plain `just` lists commands. Reuses the verified historical generated
+then `make demo`, `make lesson-stop`, or explicit `make lesson-rebuild` from this
+checkout. `make help` lists commands; `just lesson` remains available. Reuses the verified historical generated
 demo release; no live-ingestion, chart publication or production-readiness claim.
 
 Project Sandbox is a local-first, production-grade data engineering stack designed to simulate and aggregate high-volume enterprise workloads. 

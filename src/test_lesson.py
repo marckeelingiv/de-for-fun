@@ -130,11 +130,43 @@ class LessonTests(unittest.TestCase):
                            "missing_prerequisites": []}
                     for name, port in (("docs", 8085), ("dagster", 3000))}
         self.mock(lesson, "http", side_effect=[{"token": "private-token"}, {"services": services}])
+        self.mock(lesson, "dashboard_urls", return_value=["http://127.0.0.1:8080/projects/example/dashboards/example"])
         command = self.mock(lesson, "command")
         lesson.start(config, {}, open_tabs=False)
         rebuild.assert_not_called()
         verify.assert_called_once_with(config["release"])
         command.assert_not_called()
+
+        lesson.http.side_effect = [{"token": "private-token"}, {"services": services}]
+        lesson.start(config, {}, open_tabs=True)
+        self.assertEqual([call.args for call in command.call_args_list], [
+            ("xdg-open", "http://127.0.0.1:4173/dashboard.html"),
+            ("xdg-open", "http://127.0.0.1:3000/asset-groups"),
+            ("xdg-open", "http://127.0.0.1:8085/"),
+            ("xdg-open", f"http://127.0.0.1:8080/projects/{config['project_uuid']}/home"),
+            ("xdg-open", "http://127.0.0.1:8080/projects/example/dashboards/example"),
+        ])
+
+    def test_dashboard_discovery_is_read_only_and_rejects_invalid_ids(self):
+        key = self.state / "lightdash-api-key"
+        key.write_text("fixture-key")
+        key.chmod(0o600)
+        project = "12345678-1234-4234-8234-123456789abc"
+        dashboard = "12345678-1234-4234-8234-123456789def"
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.read.return_value = json.dumps({"status": "ok", "results": [
+            {"uuid": dashboard, "name": "Revenue"}]}).encode()
+        self.mock(lesson, "build_opener", return_value=opener)
+        self.assertEqual(lesson.dashboard_urls(project), [
+            f"http://127.0.0.1:8080/projects/{project}/dashboards/{dashboard}"])
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url, f"http://127.0.0.1:8080/api/v1/projects/{project}/dashboards")
+        response.read.return_value = json.dumps({"status": "ok", "results": [
+            {"uuid": "https://untrusted.example", "name": "Invalid"}]}).encode()
+        with self.assertRaisesRegex(ValueError, "Response suppressed"):
+            lesson.dashboard_urls(project)
 
     def test_readiness_is_bounded(self):
         self.mock(lesson, "http", side_effect=OSError)

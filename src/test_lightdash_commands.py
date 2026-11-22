@@ -260,7 +260,8 @@ class LightdashCommandTests(unittest.TestCase):
         self.deploy_call.assert_not_called()
 
     def test_publication_blocked_before_cli_even_with_resolved_slugs(self):
-        with self.assertRaisesRegex(ValueError, "16 unresolved"):
+        with patch.object(lightdash, "require_chart_references", side_effect=ValueError("16 unresolved")), \
+                self.assertRaisesRegex(ValueError, "16 unresolved"):
             lightdash.run(["upload"], lightdash.ROOT, self.env)
         content = self.root / "lightdash"
         (content / "dashboards").mkdir(parents=True)
@@ -275,7 +276,8 @@ class LightdashCommandTests(unittest.TestCase):
         self.deploy_call.assert_not_called()
 
     def test_lint_is_only_local_source_tests_and_content_check(self):
-        with self.assertRaisesRegex(ValueError, "16 unresolved"):
+        with patch.object(lightdash, "require_chart_references", side_effect=ValueError("16 unresolved")), \
+                self.assertRaisesRegex(ValueError, "16 unresolved"):
             lightdash.run(["lint"], lightdash.ROOT, self.env)
         self.assertEqual(self.call.call_args.args[0], [
             "uv", "run", "--offline", "--no-sync", "python", "-m", "unittest",

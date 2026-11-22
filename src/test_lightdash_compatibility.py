@@ -3,6 +3,7 @@
 from copy import deepcopy
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import unittest
 
@@ -219,16 +220,19 @@ class LightdashCompatibilityTests(unittest.TestCase):
 class LightdashContentTests(unittest.TestCase):
     def test_current_two_layouts_have_sixteen_unresolved_references(self):
         self.assertEqual(len(list((CONTENT / "dashboards").glob("*.yml"))), 2)
-        missing = missing_chart_references()
+        # Local chart exports are ignored; test the tracked layouts in isolation.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(CONTENT / "dashboards", root / "dashboards")
+            missing = missing_chart_references(root)
+            with self.assertRaisesRegex(ValueError, "16 unresolved"):
+                require_chart_references(root)
         self.assertEqual(len(missing), 16)
         self.assertEqual(len({slug for _, slug, _ in missing}), 16)
         self.assertEqual({path.name for path, _, _ in missing},
                          {"seg-arena-dashboard.yml", "podium-ai-merchant-dashboard.yml"})
         for _, slug, path in missing:
-            self.assertEqual(path, CONTENT / "charts" / f"{slug}.yml")
-            self.assertFalse(path.exists())
-        with self.assertRaisesRegex(ValueError, "16 unresolved"):
-            require_chart_references()
+            self.assertEqual(path, root / "charts" / f"{slug}.yml")
 
     def test_dangling_reference_rejected_and_resolved_reference_passes(self):
         with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:

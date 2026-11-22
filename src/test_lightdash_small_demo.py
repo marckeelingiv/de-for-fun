@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import patch
 
 from scripts import lightdash_small_demo as demo
-from src.lightdash_content import missing_chart_references
 
 
 class SmallDemoTests(unittest.TestCase):
@@ -27,7 +26,6 @@ class SmallDemoTests(unittest.TestCase):
             self.assertEqual(c["metricQuery"]["dimensions"], [])
             self.assertEqual(c["metricQuery"]["filters"], {})
             self.assertEqual(c["chartConfig"]["config"]["selectedField"], c["metricQuery"]["metrics"][0])
-        self.assertEqual(len(missing_chart_references()), 16)
 
     def test_scope_mutation_rejected(self):
         source = json.loads(demo.CONTENT.read_text())

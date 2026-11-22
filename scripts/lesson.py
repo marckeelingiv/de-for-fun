@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from urllib.request import Request, build_opener, HTTPRedirectHandler
+from uuid import UUID
 
 from scripts import serving_stack
 
@@ -220,6 +221,24 @@ def build_release(config):
         save(STATE / "config.json", config)
 
 
+def dashboard_urls(project):
+    """Discover existing dashboards in this project; never publish content."""
+    project = str(UUID(project))
+    request = Request(f"http://127.0.0.1:8080/api/v1/projects/{project}/dashboards",
+                      headers={"Authorization": "ApiKey " +
+                               private_file(STATE / "lightdash-api-key").decode().strip()})
+    try:
+        with build_opener(NoRedirect).open(request, timeout=20) as response:
+            payload = json.load(response)
+        if payload.get("status") != "ok":
+            raise ValueError()
+        return [f"http://127.0.0.1:8080/projects/{project}/dashboards/{UUID(item['uuid'])}"
+                for item in sorted(payload["results"], key=lambda item: item["name"])]
+    except Exception:
+        raise ValueError("Cannot list Lightdash dashboards; check project access/API key. "
+                         "Response suppressed.") from None
+
+
 def start(config, processes, open_tabs=True):
     from scripts import lesson_release
     for name in ("studio", "snapshot", "manifest"):
@@ -307,6 +326,7 @@ def start(config, processes, open_tabs=True):
         wait(service["url"] + suffix)
     urls = [ORIGIN + "/dashboard.html", "http://127.0.0.1:3000/asset-groups",
             "http://127.0.0.1:8085/", f"http://127.0.0.1:8080/projects/{config['project_uuid']}/home"]
+    urls.extend(dashboard_urls(config["project_uuid"]))
     if open_tabs:
         for url in urls:
             command("xdg-open", url)

@@ -14,6 +14,22 @@ PROJECT = Path(__file__).resolve().parent.parent / "dbt_project"
 
 
 class DbtMetadataTests(unittest.TestCase):
+    def test_raw_and_base_types_and_required_field_checks(self):
+        sources = yaml.safe_load((PROJECT / "models/sources.yml").read_text())
+        bases = yaml.safe_load((PROJECT / "models/base/schema.yml").read_text())
+        tables = [table for source in sources["sources"] for table in source["tables"]]
+        self.assertEqual(len(tables), 4)
+        self.assertEqual(len(bases["models"]), 4)
+        for node in tables + bases["models"]:
+            for column in node["columns"]:
+                label = f"{node['name']}.{column['name']}"
+                self.assertTrue(column.get("data_type"), label)
+                checks = column.get("data_tests", column.get("tests", []))
+                if column["name"] == "generated_at":
+                    self.assertNotIn("not_null", checks, label)
+                else:
+                    self.assertIn("not_null", checks, label)
+
     def test_every_model_output_and_source_column_is_described_once(self):
         patches = {}
         sources = {}

@@ -23,6 +23,18 @@ have descriptions (previously zero). Source descriptions cover the declared
 business schema, not every possible Hive partition column in external files.
 Base `year`/`month` are recomputed from event timestamps by SQL.
 
+The four base models now also declare all 40 column types. Source and base
+columns have 64 `not_null` checks in total; historical `generated_at` remains
+nullable. These are dbt data tests, not enforced database constraints. No
+uniqueness or foreign-key policy is inferred from the demo generators.
+`src/test_dbt_metadata.py` guards this type and required-field coverage too.
+
+Missing metadata in the served docs can also reflect saved artifacts:
+`make lesson-docs` uses `--no-compile` with the saved manifest, and lesson startup
+reuses existing docs artifacts. YAML edits alone therefore do not refresh that
+publication. Keep retained build evidence intact; a current-source parse in an
+isolated project verifies the new metadata without relabeling a historical build.
+
 `src/test_dbt_metadata.py` checks exactly one patch per SQL model, no duplicate
 column names, nonempty descriptions, and exact column-set parity against all
 14 real SELECT outputs on empty in-memory DuckDB source fixtures. This catches

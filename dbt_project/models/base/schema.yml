@@ -5,28 +5,48 @@ models:
     description: >
       Typed copy of raw_arena.fan_pings with event-derived year/month.
       Preserves source rows without deduplication; generated_at may be unknown
-      in historical demo inputs. See docs/dbt-metadata-audit.md.
+      in historical demo inputs. Required-field tests are validation checks, not
+      enforced database constraints. See docs/dbt-metadata-audit.md.
     columns:
       - name: timestamp
         description: "Fan ping event timestamp; no timezone normalization is performed."
+        data_type: timestamp
+        tests: [not_null]
       - name: device_id
         description: "Source device identifier; repeated pings per device are expected."
+        data_type: varchar
+        tests: [not_null]
       - name: beacon_id
         description: "Source arena beacon identifier."
+        data_type: varchar
+        tests: [not_null]
       - name: x_coord
         description: "Source horizontal arena coordinate; demo generator uses a 0–100 scale, not geographic longitude."
+        data_type: double
+        tests: [not_null]
       - name: y_coord
         description: "Source vertical arena coordinate; demo generator uses a 0–100 scale, not geographic latitude."
+        data_type: double
+        tests: [not_null]
       - name: estimated_dwell_time
         description: "Source estimated dwell value used by staging's >= 300 threshold; physical unit is not declared in the source schema."
+        data_type: integer
+        tests: [not_null]
       - name: tenant_id
         description: "SEG tenant identifier; no row-level access control is implemented by this column."
+        data_type: varchar
+        tests: [not_null]
       - name: year
         description: "Integer year extracted from event timestamp, not generated_at."
+        data_type: integer
+        tests: [not_null]
       - name: month
         description: "Integer month extracted from event timestamp, not generated_at."
+        data_type: integer
+        tests: [not_null]
       - name: generated_at
         description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."
+        data_type: timestamp
 
   - name: base_pos_transactions
     description: >
@@ -35,73 +55,134 @@ models:
     columns:
       - name: timestamp
         description: "POS event timestamp; no timezone normalization is performed."
+        data_type: timestamp
+        data_tests: [not_null]
       - name: transaction_id
         description: "Source transaction identifier; base SQL does not enforce uniqueness."
+        data_type: varchar
+        data_tests: [not_null]
       - name: vendor_id
         description: "Source vendor identifier; no vendor-to-beacon mapping is supplied."
+        data_type: varchar
+        data_tests: [not_null]
       - name: item_id
         description: "Source item identifier."
+        data_type: varchar
+        data_tests: [not_null]
       - name: amount
         description: "Source transaction amount cast to double; currency and tax treatment are not declared."
+        data_type: double
+        data_tests: [not_null]
       - name: payment_method
         description: "Source payment method category; not payment credentials."
+        data_type: varchar
+        data_tests: [not_null]
       - name: tenant_id
         description: "SEG tenant identifier; no row-level access control is implemented by this column."
+        data_type: varchar
+        data_tests: [not_null]
       - name: year
         description: "Integer year extracted from event timestamp, not generated_at."
+        data_type: integer
+        data_tests: [not_null]
       - name: month
         description: "Integer month extracted from event timestamp, not generated_at."
+        data_type: integer
+        data_tests: [not_null]
       - name: generated_at
         description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."
+        data_type: timestamp
 
   - name: base_interaction_events
     description: >
       Typed copy of raw_podium.interaction_events with event-derived year/month.
-      No deduplication or AI attribution is performed.
+      No deduplication or AI attribution is performed. Required fields are
+      checked by dbt not_null tests, not enforced database constraints. Historical
+      generated_at may be NULL.
     columns:
       - name: timestamp
         description: "Interaction event timestamp; no timezone normalization is performed."
+        data_type: timestamp
+        tests: [not_null]
       - name: interaction_id
         description: "Interaction identifier used together with tenant_id for AI attribution; no base uniqueness enforcement."
+        data_type: varchar
+        tests: [not_null]
       - name: merchant_id
         description: "Source merchant identifier; attribution originates in interactions."
+        data_type: varchar
+        tests: [not_null]
       - name: customer_id
         description: "Source customer identifier; no identity resolution is performed."
+        data_type: varchar
+        tests: [not_null]
       - name: channel
         description: "Source communication channel; demo generator emits SMS or Web."
+        data_type: varchar
+        tests: [not_null]
       - name: direction
         description: "Source communication direction; demo generator emits Inbound or Outbound."
+        data_type: varchar
+        tests: [not_null]
       - name: tenant_id
         description: "Podium tenant identifier; must participate in interaction joins, not an access-control guarantee."
+        data_type: varchar
+        tests: [not_null]
       - name: year
         description: "Integer year extracted from event timestamp, not generated_at."
+        data_type: integer
+        tests: [not_null]
       - name: month
         description: "Integer month extracted from event timestamp, not generated_at."
+        data_type: integer
+        tests: [not_null]
       - name: generated_at
         description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."
+        data_type: timestamp
 
   - name: base_ai_telemetry
     description: >
       Typed copy of raw_podium.ai_telemetry with event-derived year/month.
       Retains telemetry without requiring a matching interaction; no deduplication.
+      Required fields are checked by dbt not_null tests, not enforced database
+      constraints. Historical generated_at may be NULL.
     columns:
       - name: timestamp
         description: "AI telemetry event timestamp, not necessarily the interaction event timestamp."
+        data_type: timestamp
+        tests: [not_null]
       - name: interaction_id
         description: "Interaction reference used together with tenant_id; a same-tenant interaction match is not guaranteed."
+        data_type: varchar
+        tests: [not_null]
       - name: prompt_tokens
         description: "Source prompt token count."
+        data_type: integer
+        tests: [not_null]
       - name: completion_tokens
         description: "Source completion token count."
+        data_type: integer
+        tests: [not_null]
       - name: sentiment_score
         description: "Source AI sentiment value; demo generator clamps to [-1, 1], not an enforced dbt range constraint."
+        data_type: double
+        tests: [not_null]
       - name: latency_ms
         description: "Source AI latency in milliseconds."
+        data_type: integer
+        tests: [not_null]
       - name: tenant_id
         description: "Podium telemetry tenant identifier; generator chooses it independently of interaction tenant."
+        data_type: varchar
+        tests: [not_null]
       - name: year
         description: "Integer year extracted from telemetry timestamp, not generated_at."
+        data_type: integer
+        tests: [not_null]
       - name: month
         description: "Integer month extracted from telemetry timestamp, not generated_at."
+        data_type: integer
+        tests: [not_null]
       - name: generated_at
         description: "Generator batch creation timestamp, not ingestion/build time. Historical releases may supply typed NULL when unknown."
+        data_type: timestamp

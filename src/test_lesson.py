@@ -147,6 +147,27 @@ class LessonTests(unittest.TestCase):
             ("xdg-open", "http://127.0.0.1:8080/projects/example/dashboards/example"),
         ])
 
+        # A repeat start gets the API envelope, not a bare provenance object.
+        def occupied_companion(port):
+            if port == 4174:
+                raise ValueError("occupied")
+
+        lesson.free_port.side_effect = occupied_companion
+        provenance = {"snapshot_path": config["snapshot"], "manifest_path": config["manifest"],
+                      "mode": "saved_snapshot_read_only"}
+        lesson.wait.side_effect = lambda url, *args, **kwargs: (
+            {"api_version": 1, "provenance": provenance} if url.endswith("/api/provenance") else {})
+        lesson.http.side_effect = [{"token": "private-token"}, {"services": services}]
+        command.reset_mock()
+        lesson.launch.reset_mock()
+        lesson.start(config, {}, open_tabs=False)
+        self.assertNotIn("companion", [call.args[0] for call in lesson.launch.call_args_list])
+
+        provenance["snapshot_path"] = "/different/snapshot.duckdb"
+        with self.assertRaisesRegex(ValueError, "different snapshot companion"):
+            lesson.start(config, {}, open_tabs=True)
+        command.assert_not_called()
+
     def test_dashboard_discovery_is_read_only_and_rejects_invalid_ids(self):
         key = self.state / "lightdash-api-key"
         key.write_text("fixture-key")

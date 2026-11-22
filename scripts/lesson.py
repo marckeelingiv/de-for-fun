@@ -300,7 +300,7 @@ def start(config, processes, open_tabs=True):
     try:
         free_port(4174)
     except ValueError:
-        provenance = wait("http://127.0.0.1:4174/api/provenance", seconds=3)
+        provenance = wait("http://127.0.0.1:4174/api/provenance", seconds=3).get("provenance", {})
         if (provenance.get("snapshot_path") != config["snapshot"]
                 or provenance.get("manifest_path") != config["manifest"]
                 or provenance.get("mode") != "saved_snapshot_read_only"):

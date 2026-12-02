@@ -2,7 +2,7 @@
 
 Compact guidance for AI agents working in this repo.
 
-For DE lesson planning, read `docs/content-plan.md`. Reusable presentation and post-production experiments live in the separate [Lesson Studio repository](https://github.com/marckeelingiv/lesson-studio); make production workflow changes there, not in this data repository.
+For local demo setup and release checks, read `docs/lesson.md`.
 
 ## Toolchain
 

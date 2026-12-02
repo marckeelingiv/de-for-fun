@@ -30,7 +30,7 @@ class LessonTests(unittest.TestCase):
         manifest = self.state / "manifest"
         snapshot.write_text("untouched historical fixture")
         manifest.write_text("{}")
-        return {"studio": str(self.state), "snapshot": str(snapshot), "manifest": str(manifest),
+        return {"snapshot": str(snapshot), "manifest": str(manifest),
                 "release": dict(lesson_release.EXISTING), "project_uuid": "12345678-1234-4234-8234-123456789abc",
                 "source_hashes": {str(p): lesson_release.digest(p) for p in (snapshot, manifest)}}
 
@@ -52,7 +52,7 @@ class LessonTests(unittest.TestCase):
         popen = self.mock(lesson.subprocess, "Popen")
         kill = self.mock(lesson, "pidfd_call")
         with self.assertRaisesRegex(ValueError, "occupied"):
-            lesson.launch("studio", 4173, ["node", "fixture"], self.state, {})
+            lesson.launch("trino", 8081, ["kubectl", "port-forward", "svc/trino", "8081:8081"], self.state, {})
         popen.assert_not_called()
         kill.assert_not_called()
 
@@ -60,17 +60,18 @@ class LessonTests(unittest.TestCase):
         self.mock(lesson, "matches", return_value=False)
         send = self.mock(lesson, "pidfd_call")
         command = self.mock(lesson, "command")
-        lesson.stop({"studio": {"pid": 123, "start": "stale", "argv": [], "cwd": "/fixture"}})
+        lesson.stop({"trino": {"pid": 123, "start": "stale", "argv": [], "cwd": "/fixture"}})
         send.assert_not_called()
         command.assert_not_called()
 
     def test_stop_uses_pidfd_recheck_and_sigterm_only(self):
-        process = {"pid": 123, "start": "42", "argv": ["node", "lesson_studio/serve.mjs"], "cwd": "/fixture"}
+        process = {"pid": 123, "start": "42",
+                   "argv": ["kubectl", "port-forward", "svc/trino", "8081:8081"], "cwd": "/fixture"}
         self.mock(lesson, "matches", side_effect=[True, True, False, False])
         close = self.mock(lesson.os, "close")
         send = self.mock(lesson, "pidfd_call", side_effect=[7, 0])
         command = self.mock(lesson, "command")
-        processes = {"studio": process}
+        processes = {"trino": process}
         lesson.stop(processes)
         self.assertEqual(send.call_args_list[0].args, ("pidfd_open", 123, 0))
         self.assertEqual(send.call_args_list[1].args, ("pidfd_send_signal", 7, signal.SIGTERM, None, 0))
@@ -91,7 +92,7 @@ class LessonTests(unittest.TestCase):
         self.mock(lesson, "matches", side_effect=[True, False, False, False])
         self.mock(lesson.os, "close")
         call = self.mock(lesson, "pidfd_call", return_value=7)
-        lesson.stop({"studio": {"pid": 123}})
+        lesson.stop({"trino": {"pid": 123}})
         call.assert_called_once_with("pidfd_open", 123, 0)
 
     def test_stop_cluster_is_narrow_and_never_supabase_or_docker_stop(self):
@@ -134,7 +135,6 @@ class LessonTests(unittest.TestCase):
         lesson.http.side_effect = [{"token": "private-token"}, {"services": services}]
         lesson.start(config, {}, open_tabs=True)
         self.assertEqual([call.args for call in command.call_args_list], [
-            ("xdg-open", "http://127.0.0.1:4173/dashboard.html"),
             ("xdg-open", "http://127.0.0.1:3000/asset-groups"),
             ("xdg-open", "http://127.0.0.1:8085/"),
             ("xdg-open", f"http://127.0.0.1:8080/projects/{config['project_uuid']}/home"),

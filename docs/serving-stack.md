@@ -166,7 +166,7 @@ curl --noproxy '*' --connect-timeout 2 --max-time 4 http://127.0.0.1:8081/v1/inf
 
 Stop only the forwards you own (Ctrl-C, or verify exact PID/argv then `kill PID`).
 A pod replacement can end a forward; recheck ownership before restarting it.
-Do not touch coordinator ports 4173/4174/3000/8085.
+Do not touch coordinator ports 4174/3000/8085.
 
 HTTP health and Ready pods prove service execution, not an existing user,
 organization, project, warehouse release or query correctness. The owner must

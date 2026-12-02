@@ -22,7 +22,7 @@ from scripts import serving_stack
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get("LESSON_STATE_DIR",
                             str(Path.home() / ".local/state/de-for-fun-lesson"))).absolute()
-ORIGIN = "http://127.0.0.1:4173"
+DOCS_URL = "http://127.0.0.1:8085"
 UV = ["uv", "run", "--offline", "--no-sync", "python"]
 
 
@@ -107,7 +107,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def http(url, body=None, token=None, timeout=2):
-    headers = {"Origin": ORIGIN}
+    headers = {"Origin": DOCS_URL}
     if body is not None:
         headers.update({"Content-Type": "application/json", "X-Evidence-Token": token})
     request = Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers)
@@ -295,7 +295,7 @@ def dagster_environment(config, processes):
 def start(config, processes, open_tabs=True):
     from scripts import lesson_release
     from scripts.lesson_lightdash import open_project
-    for name in ("studio", "snapshot", "manifest"):
+    for name in ("snapshot", "manifest"):
         if not Path(config[name]).exists():
             raise ValueError(f"Configured {name} missing; rerun lesson-setup explicitly")
     if config["source_hashes"] != {config[name]: lesson_release.digest(config[name])
@@ -341,14 +341,6 @@ def start(config, processes, open_tabs=True):
     config = json.loads(private_file(STATE / "config.json"))
     publish_lesson_dashboards(config, lesson_release.identity(config["release"])["analytics"])
     dagster_env = dagster_environment(config, processes)
-    # Static Studio remains presentation-only. Its path is explicit local config.
-    try:
-        free_port(4173)
-    except ValueError:
-        if b"Evidence" not in wait(ORIGIN + "/dashboard.html", seconds=3):
-            raise ValueError("Port 4173 is not the configured evidence desk")
-    else:
-        launch("studio", 4173, ["node", "lesson_studio/serve.mjs"], Path(config["studio"]), processes)
     try:
         free_port(4174)
     except ValueError:
@@ -364,7 +356,6 @@ def start(config, processes, open_tabs=True):
                "--dagster-runtime-db", str(ROOT / "dbt_project/target/evidence-runtime.duckdb")],
                ROOT, processes, {**dagster_env, "EVIDENCE_LIGHTDASH_URL": "http://127.0.0.1:8080",
                                  "EVIDENCE_LIGHTDASH_PROJECT": config["project_uuid"]})
-    wait(ORIGIN + "/dashboard.html")
     wait("http://127.0.0.1:4174/api/health")
     session = http("http://127.0.0.1:4174/api/session")
     services = http("http://127.0.0.1:4174/api/services")["services"]
@@ -377,12 +368,12 @@ def start(config, processes, open_tabs=True):
             http(f"http://127.0.0.1:4174/api/services/{name}/start", {}, session["token"],
                  timeout=150)
         wait(service["url"] + suffix)
-    urls = [ORIGIN + "/dashboard.html", "http://127.0.0.1:3000/asset-groups",
-            "http://127.0.0.1:8085/", f"http://127.0.0.1:8080/projects/{config['project_uuid']}/home"]
+    project_url = f"http://127.0.0.1:8080/projects/{config['project_uuid']}/home"
+    urls = ["http://127.0.0.1:3000/asset-groups", DOCS_URL + "/", project_url]
     urls.extend(dashboard_urls(config["project_uuid"]))
     if open_tabs:
         for url in urls:
-            if url == urls[3]:
+            if url == project_url:
                 open_project(url, STATE, lambda target: command("xdg-open", target, timeout=15))
             else:
                 command("xdg-open", url)
@@ -413,7 +404,7 @@ def stop(processes):
         save(STATE / "processes.json", processes)
     # pidfd anchors each individual process against PID reuse. Only SIGTERM.
     names = ["companion"] + [name for name in processes if name.startswith("companion-child-")]
-    for name in names + ["studio", "lightdash", "trino", "minio"]:
+    for name in names + ["lightdash", "trino", "minio"]:
         value = processes.get(name)
         if not value or not matches(value):
             continue
@@ -452,7 +443,6 @@ def stop(processes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("start", "stop", "rebuild", "setup", "key", "check"))
-    parser.add_argument("--studio", type=Path)
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--no-open", action="store_true")
@@ -474,12 +464,10 @@ def main():
                 from scripts import lesson_release
                 if config_path.exists():
                     raise ValueError("Setup already exists; edit private config explicitly, never overwrite release identity")
-                if not all((args.studio, args.snapshot, args.manifest)):
-                    raise ValueError("Setup requires --studio, --snapshot and --manifest absolute paths")
+                if not all((args.snapshot, args.manifest)):
+                    raise ValueError("Setup requires --snapshot and --manifest paths")
                 paths = {name: str(getattr(args, name).resolve(strict=True))
-                         for name in ("studio", "snapshot", "manifest")}
-                if not (Path(paths["studio"]) / "lesson_studio/serve.mjs").is_file():
-                    raise ValueError("Studio checkout must contain lesson_studio/serve.mjs")
+                         for name in ("snapshot", "manifest")}
                 save(config_path, {**paths, "release": lesson_release.EXISTING,
                                   "source_hashes": {paths[name]: lesson_release.digest(paths[name])
                                                     for name in ("snapshot", "manifest")}})
@@ -495,7 +483,7 @@ def main():
                 print("Saved private API key. No account/password created.")
             else:
                 if not config_path.exists():
-                    raise ValueError("Run just lesson-setup STUDIO SNAPSHOT MANIFEST first; see docs/lesson.md")
+                    raise ValueError("Run just lesson-setup SNAPSHOT MANIFEST first; see docs/lesson.md")
                 config = json.loads(private_file(config_path))
                 if args.action == "check":
                     from scripts import lesson_release

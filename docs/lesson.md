@@ -9,21 +9,19 @@ credentials privately, and verifies the configured historical release inputs bef
 reporting ready. Local Dagster jobs inherit those S3 settings and build into the
 separate runtime DuckDB database. Historical inputs are unpartitioned; schema,
 row-count and null checks run, while hive partition checks apply to streaming inputs.
-After upgrading an already-running demo, run `make lesson-stop` once before
-`make demo` so the companion and Dagster inherit the new settings.
+Before upgrading a running demo, use `make lesson-stop` from the current
+checkout. Then upgrade and run `make demo` to start services with the new settings.
 
 The reference pages are:
 
-
-- Lesson Studio's evidence desk (`127.0.0.1:4173/dashboard.html`).
 - Dagster's asset graph (`127.0.0.1:3000/asset-groups`).
 - dbt docs (`127.0.0.1:8085`).
 - Lightdash's project home and every existing dashboard in the configured project.
 
-First-time local path setup (replace the Studio path with your checkout):
+First-time local path setup:
 
 ```sh
-make lesson-setup LESSON_STUDIO_DIR=/path/to/lesson-studio \
+make lesson-setup \
   LESSON_SNAPSHOT=/home/marc/dev/de-for-fun/dbt_project/target/dev.duckdb \
   LESSON_MANIFEST=/home/marc/dev/de-for-fun/dbt_project/target/manifest.json
 make demo
@@ -32,10 +30,7 @@ make lesson-stop     # retain data for the next recording
 ```
 
 Installed prerequisites and the pinned Lightdash tooling described below are
-required. Studio must include `lesson_studio/dashboard.html`; its UI and recording
-code stay in the standalone Lesson Studio repository. Existing private setup is
-retained; `lesson-setup` refuses to overwrite it. If a checkout moves, update only
-its path in the private `config.json`, preserving release identity and source hashes.
+required. Existing private setup is retained; `lesson-setup` refuses to overwrite it.
 
 `make lesson-docs` explicitly regenerates the catalog and docs UI with
 `dbt docs generate --no-compile`; it does not build models. Normal startup runs
@@ -58,15 +53,12 @@ just lesson-stop     # graceful owned-process stop; confirmed lesson sandbox onl
 just lesson-rebuild  # explicit fresh isolated historical-demo build, never overwrite
 ```
 
-Lesson Studio owns presentation; this repository owns the subject stack, data,
-release identity and Lightdash setup. No worktree location is baked into code.
 From elsewhere use `just --justfile /path/to/de-for-fun/justfile lesson`.
-Studio's optional forwarding recipes use an explicit `DE_FOR_FUN_DIR`.
 
 ## First setup (human choices, not invented credentials)
 
 Requires Docker already running on the default local socket, k3d, kubectl, uv,
-Node, xdg-open and the project's installed locked environments. Follow
+xdg-open and the project's installed locked environments. Follow
 [serving-stack.md](serving-stack.md) and [the isolated tooling guide](../lightdash/TOOLING.md)
 if prerequisites are missing. Main dbt stays 1.11; only Lightdash uses isolated
 Core 1.9.11/Trino 1.9.3, CLI 0.1575.0 and checksum-pinned Node 22.23.5.
@@ -75,7 +67,7 @@ There is no automatic dependency download, server upgrade or context mutation.
 Choose **existing historical generated demo** DuckDB/manifest artifacts explicitly:
 
 ```sh
-just lesson-setup /path/to/lesson-studio /path/to/target/dev.duckdb /path/to/target/manifest.json
+just lesson-setup /path/to/target/dev.duckdb /path/to/target/manifest.json
 ```
 
 The initial release identity is the already verified
@@ -148,7 +140,7 @@ file aside before `lesson-key`; it never silently overwrites it.
    compile uses `127.0.0.1:8081`; backend warehouse stays `trino:8081`. Existing
    warehouse mismatches fail rather than overwrite arbitrary project settings.
    Timeout/process-group/temp-HOME/version/target/publication guards remain.
-5. Starts the static Studio and snapshot companion if missing, then uses the
+5. Starts the snapshot companion if missing, then uses the
    companion's existing authenticated start API for docs/Dagster. Docs require
    existing regular `dbt_project/target/{index.html,catalog.json,manifest.json}`.
    Dagster requires that manifest and a separate worktree runtime DB. Before
@@ -157,7 +149,7 @@ file aside before `lesson-key`; it never silently overwrites it.
    lesson manifest and snapshot are preserved. Missing
    artifacts fail with their names; no implicit source snapshot rebuild or
    docs/catalog generation. Follow [evidence-dashboard.md](evidence-dashboard.md).
-6. Opens the desk, Dagster, docs, Lightdash project home, and its dashboards
+6. Opens Dagster, dbt docs, Lightdash project home, and its dashboards
    after all local UIs are ready. The two lesson dashboards are created during
    startup if missing. Later runs reuse saved charts and dashboards that match
    the repo definitions. Conflicting content stops startup rather than being

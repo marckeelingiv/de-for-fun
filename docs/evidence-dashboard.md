@@ -3,7 +3,6 @@
 This companion serves **saved snapshot evidence**, not a live pipeline or a
 rebuilt dataset. It does not modify the selected database, generate dbt artifacts,
 start infrastructure, activate schedules, upload Lightdash content, or accept SQL.
-The optional Lesson Studio frontend is a separate project.
 
 ## Run
 
@@ -35,14 +34,15 @@ Other options: `--port`, `--label`, `--dagster-runtime-db`. Make forwards
 
 ## Browser security and requests
 
-Only `http://127.0.0.1:4173` is an allowed browser Origin. `localhost:4173`,
+Only the dbt docs origin `http://127.0.0.1:8085` is allowed. `localhost:8085`,
 other ports, `null`, and suffix lookalikes are not interchangeable.
 Host must be exactly `127.0.0.1:<api-port>` or `localhost:<api-port>`;
 the server binds only `127.0.0.1`. Non-loopback/DNS-rebinding hosts are rejected.
 
 Read-only GETs allow **absent Origin** for local CLI clients, except the session
-endpoint. Browser GETs with any other Origin are rejected. This is a local
-presenter boundary, not authentication against other local processes.
+endpoint. Browser GETs with any other Origin are rejected.
+
+From the dbt docs origin:
 
 ```js
 const base = "http://127.0.0.1:4174";
@@ -62,7 +62,7 @@ Session GET requires the exact allowed Origin. POST requires that Origin,
 the server-session random token, exact `Content-Type: application/json`, and
 exact body `{}` (two bytes). OPTIONS supports `GET, POST, OPTIONS` and
 `Content-Type, X-Evidence-Token`. No cookies or credentials mode are needed.
-Keep tokens in presenter memory only, never URLs, logs, lesson records, or
+Keep tokens in memory only, never URLs, logs, lesson records, or
 persisted storage. Restarting the server invalidates tokens.
 
 All responses are JSON, `Cache-Control: no-store`, with top-level:
@@ -264,7 +264,7 @@ files with no-follow checks on each path component: file/directory symlinks,
 traversal, database files (including snapshot/runtime DuckDB), Dagster storage,
 and every other target file are refused. Host must be exactly
 `127.0.0.1:8085` or `localhost:8085` (one header); foreign Origin is refused
-(absent Origin, this docs origin, or the studio Origin are allowed). It adds no
+(absent Origin or a docs origin is allowed). It adds no
 CORS permission. These read-only docs requests need no API session token.
 
 Docs may therefore describe a different artifact set from an explicitly selected

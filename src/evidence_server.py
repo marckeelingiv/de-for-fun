@@ -21,7 +21,7 @@ import duckdb
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ORIGIN = "http://127.0.0.1:4173"
+ORIGIN = "http://127.0.0.1:8085"
 MAX_RESPONSE = 2 * 1024 * 1024
 QUERY_SECONDS = 3
 DOCS_FILES = {"index.html": "text/html; charset=utf-8",
@@ -401,7 +401,7 @@ class DocsHandler(BaseHTTPRequestHandler):
         if self.headers.get_all("Host", []) not in ([host] for host in hosts):
             return self.send_error(403)
         origins = self.headers.get_all("Origin", [])
-        allowed_origins = {ORIGIN, *(f"http://{host}" for host in hosts)}
+        allowed_origins = {f"http://{host}" for host in hosts}
         if origins and (len(origins) != 1 or origins[0] not in allowed_origins):
             return self.send_error(403)
         try:

@@ -1,4 +1,3 @@
-# Run from the DE for Fun checkout; Studio is an explicit setup path, not a sibling assumption.
 default:
     @just --list
 
@@ -19,8 +18,8 @@ lesson-rebuild:
     uv run --offline --no-sync python -m scripts.lesson rebuild
 
 # One-time explicit local paths, stored privately outside Git.
-lesson-setup studio snapshot manifest:
-    uv run --offline --no-sync python -m scripts.lesson setup --studio {{quote(studio)}} --snapshot {{quote(snapshot)}} --manifest {{quote(manifest)}}
+lesson-setup snapshot manifest:
+    uv run --offline --no-sync python -m scripts.lesson setup --snapshot {{quote(snapshot)}} --manifest {{quote(manifest)}}
 
 # After human first login, securely enter a personal API key without echo/argv.
 lesson-key:

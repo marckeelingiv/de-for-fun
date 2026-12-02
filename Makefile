@@ -2,7 +2,6 @@ ROWS ?= 100000
 .DEFAULT_GOAL := help
 EVIDENCE_ARGS ?=
 SERVING_KUBECONFIG ?= /tmp/opencode/de-for-fun-serving/kubeconfig
-LESSON_STUDIO_DIR ?= $(abspath ../lesson-studio)
 LESSON_SNAPSHOT ?= $(CURDIR)/dbt_project/target/dev.duckdb
 LESSON_MANIFEST ?= $(CURDIR)/dbt_project/target/manifest.json
 
@@ -22,7 +21,7 @@ lesson-docs:
 	@DUCKDB_PATH="$(LESSON_SNAPSHOT)" uv run --offline --no-sync dbt docs generate --no-compile --project-dir dbt_project --profiles-dir dbt_project
 
 lesson-setup:
-	@uv run --offline --no-sync python -m scripts.lesson setup --studio "$(LESSON_STUDIO_DIR)" --snapshot "$(LESSON_SNAPSHOT)" --manifest "$(LESSON_MANIFEST)"
+	@uv run --offline --no-sync python -m scripts.lesson setup --snapshot "$(LESSON_SNAPSHOT)" --manifest "$(LESSON_MANIFEST)"
 
 lesson-test:
 	@uv run --offline --no-sync python -m unittest src.test_lesson src.test_lightdash_commands -v
@@ -47,8 +46,8 @@ test-serving:
 
 help:
 	@echo "Available commands:"
-	@echo "  make demo          - Ready the lesson stack and open Studio, Dagster, dbt docs and Lightdash dashboards"
-	@echo "  make lesson-setup  - Save Studio/snapshot/manifest paths (see docs/lesson.md)"
+	@echo "  make demo          - Ready the lesson stack and open Dagster, dbt docs and Lightdash dashboards"
+	@echo "  make lesson-setup  - Save snapshot and manifest paths (see docs/lesson.md)"
 	@echo "  make lesson-key    - Securely enter your Lightdash API key after first login"
 	@echo "  make lesson        - Start/reuse the historical demo and open recording reference tabs"
 	@echo "  make lesson-check/stop/rebuild - Check, gracefully stop, or explicitly rebuild the demo"

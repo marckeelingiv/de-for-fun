@@ -151,7 +151,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_host_origin_token_and_preflight(self):
         self.assertEqual(self.request("/api/health", headers={"Host": "evil.example"})[0], 403)
-        self.assertEqual(self.request("/api/health", headers={"Origin": "http://localhost:4173"})[0], 403)
+        self.assertEqual(self.request("/api/health", headers={"Origin": "http://localhost:8085"})[0], 403)
         self.assertEqual(self.request("/api/session")[0], 403)
         status, headers, session = self.request("/api/session", headers={"Origin": ORIGIN})
         self.assertEqual(status, 200)

@@ -20,11 +20,10 @@ The reference pages are:
 - dbt docs (`127.0.0.1:8085`).
 - Lightdash's project home and every existing dashboard in the configured project.
 
-First-time local path setup (defaults shown; override these Make variables for
-another checkout or historical snapshot):
+First-time local path setup (replace the Studio path with your checkout):
 
 ```sh
-make lesson-setup LESSON_STUDIO_DIR=/home/marc/dev/lesson-studio \
+make lesson-setup LESSON_STUDIO_DIR=/path/to/lesson-studio \
   LESSON_SNAPSHOT=/home/marc/dev/de-for-fun/dbt_project/target/dev.duckdb \
   LESSON_MANIFEST=/home/marc/dev/de-for-fun/dbt_project/target/manifest.json
 make demo

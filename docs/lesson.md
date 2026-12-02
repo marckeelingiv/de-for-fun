@@ -2,7 +2,18 @@
 
 From this checkout, use **`make demo`** (alias: `make lesson`). It prepares missing
 dbt docs using the saved manifest, starts/reuses the serving stack, waits for the
-UIs, then opens your default browser to:
+UIs, then opens the reference pages.
+
+Startup also opens an owned S3 forward on `127.0.0.1:9000`, loads the serving
+credentials privately, and verifies the configured historical release inputs before
+reporting ready. Local Dagster jobs inherit those S3 settings and build into the
+separate runtime DuckDB database. Historical inputs are unpartitioned; schema,
+row-count and null checks run, while hive partition checks apply to streaming inputs.
+After upgrading an already-running demo, run `make lesson-stop` once before
+`make demo` so the companion and Dagster inherit the new settings.
+
+The reference pages are:
+
 
 - Lesson Studio's evidence desk (`127.0.0.1:4173/dashboard.html`).
 - Dagster's asset graph (`127.0.0.1:3000/asset-groups`).
@@ -16,7 +27,6 @@ another checkout or historical snapshot):
 make lesson-setup LESSON_STUDIO_DIR=/home/marc/dev/lesson-studio \
   LESSON_SNAPSHOT=/home/marc/dev/de-for-fun/dbt_project/target/dev.duckdb \
   LESSON_MANIFEST=/home/marc/dev/de-for-fun/dbt_project/target/manifest.json
-make lesson-key       # after the first Lightdash login; enter your personal API key
 make demo
 make lesson-check    # read-only release verification
 make lesson-stop     # retain data for the next recording
@@ -32,8 +42,10 @@ its path in the private `config.json`, preserving release identity and source ha
 `dbt docs generate --no-compile`; it does not build models. Normal startup runs
 this only when the docs UI or catalog is missing. It requires the existing manifest
 and a readable snapshot. `make lesson-rebuild` remains a separate explicit action.
-Opening existing Lightdash dashboards does not create or publish charts. Browser
-login may still be needed; startup cannot bypass it or guarantee chart rendering.
+`make demo` publishes the six-metric and visual lesson dashboards into the
+confirmed Lightdash project after dbt schema sync. It uses the pinned schema
+shipped in the local Lightdash deployment and verifies the chart queries against
+the configured historical release. Browser login may still be needed.
 
 ## Optional just commands
 
@@ -79,12 +91,15 @@ from these explicitly configured historical inputs. A partial/mismatched release
 fails instead of being repaired destructively. Source hash changes fail closed.
 Never use legacy `make trino-init` for this workflow.
 
-Complete first Lightdash account/org login yourself at
-`http://127.0.0.1:8080`, then create a personal API key in the account UI.
-No account/password creation, cookie extraction or browser auth automation exists.
-If Lightdash is not yet reachable, provision/start serving explicitly using the
-serving guide and an owned loopback forward first. A missing key deliberately
-fails early; it is not treated as successful full automation.
+On an empty lesson-owned Lightdash instance, `make demo` creates a local demo
+account, completes onboarding, and saves a personal API key. It reuses that
+account and opens an authenticated browser session on subsequent runs. The
+stock Lightdash image and the retained Postgres volume are sufficient.
+Automatic login requires the launcher-owned forward on `127.0.0.1:8080`.
+
+For an already populated instance that the lesson launcher didn't bootstrap,
+sign in at `http://127.0.0.1:8080`, finish onboarding, and create a personal
+API key. This mode uses your existing browser session:
 
 ```sh
 just lesson-key
@@ -101,6 +116,8 @@ Persistent owner-only state is **`~/.local/state/de-for-fun-lesson/`** (0700):
   bucket/prefix/schema identity, confirmed project UUID and successful sync hash.
 - `kubeconfig` (0600): isolated admin config for the exact owned loopback sandbox.
 - `lightdash-api-key` (0600): raw key, read only into backend memory/child env.
+- `lightdash-account.json` (0600): generated demo credentials and key for
+  lesson-managed instances. Keep this file outside Git and container images.
 - `processes.json`: PID, start tick, argv and cwd of newly launched processes.
 - `cluster.json`: exact lesson sandbox server container ID before any later stop.
 - `releases/<unique-id>/`: future source-only stages, Parquet inputs, actual build
@@ -114,15 +131,17 @@ file aside before `lesson-key`; it never silently overwrites it.
 
 ## What start does and does not do
 
-1. Validates configured paths/hashes/key prerequisites. Restarts only the
+1. Validates configured paths and hashes. Restarts only the
    `de-for-fun.owner=de-for-fun-serving` sandbox, or creates a genuinely absent
    sandbox through the existing serving helper. Empty setup uses that helper's
    secure Secret/manifests. A partial setup fails instead of broadly reapplying.
 2. Reuses valid existing loopback listeners **without taking stop ownership**;
    otherwise launches owned Lightdash/Trino forwards. Checks exact server versions
    and Trino `starting=false`; readiness has deadlines. It never kills collisions.
-3. Verifies/reuses the persisted release. Lists exact-name **DE for Fun** projects
-   with the private key; duplicate names or a changed known UUID fail. Creates
+3. Verifies/reuses the persisted release. Bootstraps an empty Lightdash instance
+   or authenticates with saved credentials. Lists exact-name **DE for Fun** projects
+   with the private key; duplicate names or a changed known UUID fail on an
+   existing instance. Creates
    only a missing exact-name project, with server warehouse `trino:8081`, catalog
    `hive`, release analytics schema, and persists its UUID before schema sync.
 4. Uses the existing guarded isolated CLI for source-only real warehouse
@@ -133,11 +152,17 @@ file aside before `lesson-key`; it never silently overwrites it.
 5. Starts the static Studio and snapshot companion if missing, then uses the
    companion's existing authenticated start API for docs/Dagster. Docs require
    existing regular `dbt_project/target/{index.html,catalog.json,manifest.json}`.
-   Dagster requires that manifest and a separate worktree runtime DB. Missing
+   Dagster requires that manifest and a separate worktree runtime DB. Before
+   launching Dagster, the companion runs `dbt parse` into its private runtime
+   directory so the asset graph includes current models and tests. The saved
+   lesson manifest and snapshot are preserved. Missing
    artifacts fail with their names; no implicit source snapshot rebuild or
    docs/catalog generation. Follow [evidence-dashboard.md](evidence-dashboard.md).
-6. Waits for all local UIs, then opens desk, Dagster, docs, the real project
-   home and all its existing dashboards. No charts/dashboard publication, schedules or fake business answers.
+6. Opens the desk, Dagster, docs, Lightdash project home, and its dashboards
+   after all local UIs are ready. The two lesson dashboards are created during
+   startup if missing. Later runs reuse saved charts and dashboards that match
+   the repo definitions. Conflicting content stops startup rather than being
+   overwritten. The incomplete legacy SEG and Podium layouts are excluded.
    Snapshot evidence and rebuilt Trino serving remain explicitly distinct.
 
 For headless use: `uv run --offline --no-sync python -m scripts.lesson start --no-open`.
@@ -169,7 +194,7 @@ Rebuild requires running owned serving infrastructure and working Trino forward
 adds typed NULL `generated_at`, and allocates a random fresh bucket and three
 schemas. It stages current source with raw/profile/S3 destinations all scoped,
 runs first-build `dbt build` with a 600-second process bound, requires 14 models,
-38 passing tests/one expected 4,670-orphan warning, and verifies the release before
+102 passing tests/one expected 4,670-orphan warning, and verifies the release before
 changing config. Failed/previous releases are retained; no DROP, full-refresh,
 old-mart copy, source edits, arbitrary S3 overwrite or cleanup occurs.
 

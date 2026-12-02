@@ -392,7 +392,8 @@ class EvidenceTests(unittest.TestCase):
 
     @patch("evidence_server.reachable", return_value=False)
     @patch("evidence_server.subprocess.Popen")
-    def test_dagster_requires_separate_runtime_database(self, popen, _probe):
+    @patch("evidence_server.subprocess.run")
+    def test_dagster_requires_separate_runtime_database(self, run, popen, _probe):
         with self.assertRaises(ValueError):
             Evidence(root=self.root, runtime_db=self.db)
         with self.assertRaises(ValueError):
@@ -408,7 +409,22 @@ class EvidenceTests(unittest.TestCase):
                          ["uv", "run", "dagster", "dev", "-h", "127.0.0.1", "-p", "3000",
                           "-f", "src/orchestration/definitions.py"])
         self.assertEqual(popen.call_args.kwargs["env"]["DUCKDB_PATH"], str(self.evidence.runtime_db))
+        runtime_manifest = self.evidence.dagster_home / "dbt-target/manifest.json"
+        self.assertEqual(popen.call_args.kwargs["env"]["DAGSTER_DBT_MANIFEST_PATH"],
+                         str(runtime_manifest))
+        self.assertEqual(run.call_args.args[0],
+                         ["uv", "run", "--offline", "--no-sync", "dbt", "parse",
+                          "--project-dir", "dbt_project", "--profiles-dir", "dbt_project",
+                          "--target-path", str(runtime_manifest.parent)])
+        self.assertEqual(json.loads(self.path.read_text()), self.manifest)
         self.assertFalse(self.evidence.runtime_db.exists())
+        self.evidence.processes.clear()
+        run.side_effect = subprocess.CalledProcessError(1, "dbt parse")
+        popen.reset_mock()
+        with self.assertRaises(APIError) as raised:
+            self.evidence.start("dagster")
+        self.assertEqual(raised.exception.code, "dagster_manifest_parse_failed")
+        popen.assert_not_called()
 
     def test_lightdash_url_validation(self):
         for url in ("https://example.com", "http://127.0.0.1@evil.com", "file:///etc/passwd",

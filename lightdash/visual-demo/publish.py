@@ -2,19 +2,16 @@
 
 import argparse
 from datetime import date
-import hashlib
 import json
 import os
 from pathlib import Path
 import stat
 import sys
 
-import jsonschema
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.lightdash_small_demo import (
-    api, PROJECT, URL, SCHEMA_SHA256, require_created, verify_readback,
+    ANALYTICS, PROJECT, URL, api, require_created, validate_documents, verify_readback,
 )
 
 CONTENT = Path(__file__).with_name("content.json")
@@ -82,18 +79,7 @@ def documents():
 
 
 def validate(schema_path):
-    raw = Path(schema_path).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != SCHEMA_SHA256:
-        raise ValueError("Expected exact release 0.1575.0 schema")
-    schema = json.loads(raw)
-    charts, dashboard = documents()
-    for kind, items in (("ChartAsCode", charts), ("DashboardAsCode", [dashboard])):
-        validator = jsonschema.Draft7Validator({
-            "$ref": "#/components/schemas/" + kind, "components": schema["components"],
-        }, format_checker=jsonschema.FormatChecker())
-        for item in items:
-            validator.validate(item)
-    return charts, dashboard
+    return validate_documents(Path(schema_path).read_bytes(), *documents())
 
 
 def run(schema, key_path, publish=False, resume=False):
@@ -104,7 +90,11 @@ def run(schema, key_path, publish=False, resume=False):
             or stat.S_IMODE(mode.st_mode) != 0o600):
         raise ValueError("Expected private owner-only API key")
     key = path.read_text().strip()
-    base = f"/api/v1/projects/{PROJECT}"
+    return publish_content(charts, dashboard, key, PROJECT, ANALYTICS, publish, resume)
+
+
+def publish_content(charts, dashboard, key, project, analytics, publish, resume):
+    base = f"/api/v1/projects/{project}"
     if api(key, "/api/v1/health")["version"] != "0.1575.0":
         raise ValueError("Unexpected server version")
     if api(key, base)["name"] != "DE for Fun":
@@ -113,26 +103,26 @@ def run(schema, key_path, publish=False, resume=False):
     # unless the actual timestamp-backed input still covers just the named day.
     from trino.dbapi import connect
     connection = connect(host="127.0.0.1", port=8081, user="lesson-visual-readonly",
-                         catalog="hive", schema="lesson_20261118_01_analytics",
+                         catalog="hive", schema=analytics,
                          request_timeout=30)
     try:
         cursor = connection.cursor()
         cursor.execute(
             "SELECT min(cast(timestamp as date)), max(cast(timestamp as date)), "
             "count(distinct cast(timestamp as date)), count(*) "
-            "FROM hive.lesson_20261118_01_analytics.stg_pos_transactions"
+            "FROM stg_pos_transactions"
         )
         coverage = cursor.fetchall()
         if coverage != [[date(2025, 7, 12), date(2025, 7, 12), 1, 10000]]:
             raise ValueError("Source no longer supports the historical single-day line")
     finally:
         connection.close()
-    evidence = {"projectUuid": PROJECT, "sourceCoverage": [[str(x) for x in coverage[0]]],
+    evidence = {"projectUuid": project, "sourceCoverage": [[str(x) for x in coverage[0]]],
                 "queries": [], "created": []}
     for chart in charts:
         table, query = chart["tableName"], chart["metricQuery"]
         compiled = api(key, base + "/explores/" + table)["tables"][table]
-        if compiled["sqlTable"] != f'"hive"."lesson_20261118_01_analytics"."{table}"':
+        if compiled["sqlTable"] != f'"hive"."{analytics}"."{table}"':
             raise ValueError("Unexpected serving release")
         for field in query["metrics"]:
             if field.removeprefix(table + "_") not in compiled["metrics"]:
@@ -181,7 +171,7 @@ def run(schema, key_path, publish=False, resume=False):
                 verify_readback(item, saved[0], kind)
                 evidence["created"].append({"kind": kind, "slug": item["slug"], "uuid": created["uuid"]})
                 if kind == "dashboards":
-                    evidence["dashboardUrl"] = URL + f"/projects/{PROJECT}/dashboards/" + created["uuid"]
+                    evidence["dashboardUrl"] = URL + f"/projects/{project}/dashboards/" + created["uuid"]
     return evidence
 
 

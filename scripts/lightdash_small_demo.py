@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "lightdash/small-demo/content.json"
 SCHEMA_SHA256 = "5bfffa765c2b2dd4c5ae25829c58015db4b6f06ae2fb9e27849e5253f19d7984"
 PROJECT = "8f398e45-220e-4c65-b153-50ee54af03a7"
+ANALYTICS = "lesson_20261118_01_analytics"
 URL = "http://127.0.0.1:8080"
 EXPECTED = [
     ("mtt_dynamic_pricing", "total_revenue_sum"),
@@ -74,11 +75,13 @@ def documents():
 
 
 def validate(schema_path):
-    raw = Path(schema_path).read_bytes()
+    return validate_documents(Path(schema_path).read_bytes(), *documents())
+
+
+def validate_documents(raw, charts, dashboard):
     if hashlib.sha256(raw).hexdigest() != SCHEMA_SHA256:
         raise ValueError("Expected exact release-tag 0.1575.0 Swagger schema")
     schema = json.loads(raw)
-    charts, dashboard = documents()
     for kind, items in (("ChartAsCode", charts), ("DashboardAsCode", [dashboard])):
         validator = jsonschema.Draft7Validator({
             "$ref": "#/components/schemas/" + kind, "components": schema["components"],
@@ -139,17 +142,21 @@ def execute(schema_path, key_path, publish=False, resume_verified=False):
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
         raise ValueError("API key must be an owner-only regular file")
     key = key_path.read_text().strip()
-    base = f"/api/v1/projects/{PROJECT}"
+    return publish_content(charts, dashboard, key, PROJECT, ANALYTICS, publish, resume_verified)
+
+
+def publish_content(charts, dashboard, key, project, analytics, publish, resume_verified):
+    base = f"/api/v1/projects/{project}"
     if api(key, "/api/v1/health")["version"] != "0.1575.0":
         raise ValueError("Unexpected running Lightdash version")
     if api(key, base)["name"] != "DE for Fun":
         raise ValueError("Confirmed project identity mismatch")
-    evidence = {"projectUuid": PROJECT, "metrics": [], "tenantCoverage": {}}
+    evidence = {"projectUuid": project, "metrics": [], "tenantCoverage": {}}
     for c in charts:
         explore = c["tableName"]
         spec = next(x for x in EXPECTED if explore + "_" + x[1] == c["metricQuery"]["metrics"][0])
         compiled = api(key, base + "/explores/" + explore)
-        if compiled["tables"][explore]["sqlTable"] != f'"hive"."lesson_20261118_01_analytics"."{explore}"':
+        if compiled["tables"][explore]["sqlTable"] != f'"hive"."{analytics}"."{explore}"':
             raise ValueError("Explore no longer points at the approved serving release")
         if spec[1] not in compiled["tables"][explore]["metrics"]:
             raise ValueError("Missing actual compiled native metric")
@@ -180,9 +187,9 @@ def execute(schema_path, key_path, publish=False, resume_verified=False):
             if existing["total"] != len(existing[kind]):
                 raise ValueError("Unbounded content listing; review before publication")
             for item in items:
-                matches = [c for c in existing[kind] if c["slug"] == item["slug"]]
+                matches = [c for c in existing[kind] if c["slug"] == item["slug"] or c["name"] == item["name"]]
                 if matches:
-                    if not resume_verified or len(matches) != 1:
+                    if not resume_verified or len(matches) != 1 or matches[0]["slug"] != item["slug"]:
                         raise ValueError("Refusing to overwrite existing content")
                     verify_readback(item, matches[0], kind)
                     reusable[item["slug"]] = True
@@ -199,7 +206,7 @@ def execute(schema_path, key_path, publish=False, resume_verified=False):
                     raise ValueError("Published content readback failed")
                 verify_readback(item, saved[0], kind)
                 if kind == "dashboards":
-                    evidence["dashboardUrl"] = URL + f"/projects/{PROJECT}/dashboards/" + created["uuid"]
+                    evidence["dashboardUrl"] = URL + f"/projects/{project}/dashboards/" + created["uuid"]
                 evidence["created"].append({"kind": kind, "slug": item["slug"], "uuid": created["uuid"]})
     return evidence
 

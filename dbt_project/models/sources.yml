@@ -4,7 +4,7 @@ sources:
   - name: raw_arena
     description: Raw SEG arena telemetry events persisted as partitioned Parquet in MinIO.
     meta:
-      external_location: "read_parquet('s3://data-lakehouse/arena/{name}/**/*.parquet', hive_partitioning = true)"
+      external_location: "read_parquet('s3://{{ env_var('MINIO_BUCKET', 'data-lakehouse') }}/{{ env_var('MINIO_ARENA_PREFIX', 'arena') }}/{name}/**/*.parquet', hive_partitioning = true)"
     tables:
       - name: fan_pings
         description: >
@@ -82,7 +82,7 @@ sources:
   - name: raw_podium
     description: Raw Podium interaction and AI telemetry events persisted as partitioned Parquet in MinIO.
     meta:
-      external_location: "read_parquet('s3://data-lakehouse/podium/{name}/**/*.parquet', hive_partitioning = true)"
+      external_location: "read_parquet('s3://{{ env_var('MINIO_BUCKET', 'data-lakehouse') }}/{{ env_var('MINIO_PODIUM_PREFIX', 'podium') }}/{name}/**/*.parquet', hive_partitioning = true)"
     tables:
       - name: interaction_events
         description: >

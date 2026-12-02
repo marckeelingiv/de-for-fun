@@ -328,6 +328,20 @@ class Evidence:
                 home = self.dagster_home
                 home.mkdir(parents=True, exist_ok=True)
                 env.update(DUCKDB_PATH=str(self.runtime_db), DAGSTER_HOME=str(home))
+                # The saved lesson manifest can predate current models/tests. Parse
+                # separately so Dagster's asset graph matches dbt execution events.
+                target = home / "dbt-target"
+                try:
+                    subprocess.run(
+                        ["uv", "run", "--offline", "--no-sync", "dbt", "parse",
+                         "--project-dir", "dbt_project", "--profiles-dir", "dbt_project",
+                         "--target-path", str(target)],
+                        cwd=self.root, env=env, check=True, timeout=120,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    raise APIError(503, "dagster_manifest_parse_failed") from None
+                env["DAGSTER_DBT_MANIFEST_PATH"] = str(target / "manifest.json")
                 argv = ["uv", "run", "dagster", "dev", "-h", "127.0.0.1", "-p", "3000",
                         "-f", "src/orchestration/definitions.py"]
             else:

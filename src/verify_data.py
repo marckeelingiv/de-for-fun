@@ -54,8 +54,9 @@ def verify_schemas(con: duckdb.DuckDBPyConnection, views: dict[str, str]) -> boo
         expected: dict[str, str] = {}
         for col, type_str in SCHEMAS[topic].items():
             expected[col] = TYPE_MAP[type_str]
-        expected["year"] = "BIGINT"
-        expected["month"] = "VARCHAR"
+        if os.environ.get("VERIFY_UNPARTITIONED") != "1":
+            expected["year"] = "BIGINT"
+            expected["month"] = "VARCHAR"
 
         try:
             result = con.execute(f"DESCRIBE {view_name}").fetchall()
@@ -159,11 +160,15 @@ def verify_data(con: duckdb.DuckDBPyConnection) -> bool:
 
     print(f"[verify] Mounted {len(views)} views")
 
+    if os.environ.get("VERIFY_UNPARTITIONED") == "1":
+        print("[verify] Historical unpartitioned inputs: hive partition checks skipped.")
+
     results = {
         "row_counts": verify_row_counts(con, views),
         "schemas": verify_schemas(con, views),
         "nulls": verify_nulls(con, views),
-        "partitions": verify_partitions(con, views),
+        **({"partitions": verify_partitions(con, views)}
+           if os.environ.get("VERIFY_UNPARTITIONED") != "1" else {}),
     }
 
     print("\n[verify] === Summary ===")

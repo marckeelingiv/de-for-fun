@@ -193,9 +193,9 @@ def rebuild(config, state):
         models = [r for r in results if r["unique_id"].startswith("model.")]
         tests = [r for r in results if r["unique_id"].startswith("test.")]
         if (len(models) != 14 or any(r["status"] != "success" for r in models)
-                or sum(r["status"] == "pass" for r in tests) != 38
+                or sum(r["status"] == "pass" for r in tests) != 102
                 or [r.get("failures") for r in tests if r["status"] == "warn"] != [4670]
-                or len(tests) != 39):
+                or len(tests) != 103):
             raise ValueError("Fresh release test contract changed; inspect retained run_results before promotion")
         verify(release)
         (work / "release.json").write_text(json.dumps(

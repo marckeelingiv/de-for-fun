@@ -47,15 +47,6 @@ class LessonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "owner-only"):
             lesson.private_file(path)
 
-    def test_missing_key_fails_before_starting_anything(self):
-        config = self.config()
-        cluster = self.mock(lesson, "cluster")
-        rebuild = self.mock(lesson_release, "rebuild")
-        with self.assertRaisesRegex(ValueError, "lesson-key"):
-            lesson.start(config, {})
-        cluster.assert_not_called()
-        rebuild.assert_not_called()
-
     def test_port_collision_never_spawns_or_kills_occupant(self):
         self.mock(lesson, "free_port", side_effect=ValueError("occupied"))
         popen = self.mock(lesson.subprocess, "Popen")
@@ -119,6 +110,7 @@ class LessonTests(unittest.TestCase):
         key.write_text("fixture-key")
         key.chmod(0o600)
         self.mock(lesson, "cluster")
+        self.mock(lesson, "dagster_environment", return_value={})
         self.mock(lesson, "free_port")
         self.mock(lesson, "launch")
         self.mock(lesson, "wait", return_value={})
@@ -126,6 +118,7 @@ class LessonTests(unittest.TestCase):
         verify = self.mock(lesson_release, "verify")
         rebuild = self.mock(lesson_release, "rebuild")
         self.mock(lightdash, "owned_command", return_value=subprocess.CompletedProcess([], 0))
+        publish = self.mock(lesson, "publish_lesson_dashboards")
         services = {name: {"reachable": True, "url": f"http://127.0.0.1:{port}",
                            "missing_prerequisites": []}
                     for name, port in (("docs", 8085), ("dagster", 3000))}
@@ -133,6 +126,7 @@ class LessonTests(unittest.TestCase):
         self.mock(lesson, "dashboard_urls", return_value=["http://127.0.0.1:8080/projects/example/dashboards/example"])
         command = self.mock(lesson, "command")
         lesson.start(config, {}, open_tabs=False)
+        publish.assert_called_once_with(config, "lesson_20261118_01_analytics")
         rebuild.assert_not_called()
         verify.assert_called_once_with(config["release"])
         command.assert_not_called()
@@ -167,6 +161,46 @@ class LessonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different snapshot companion"):
             lesson.start(config, {}, open_tabs=True)
         command.assert_not_called()
+
+    def test_retained_cluster_refreshes_private_api_port_before_verification(self):
+        kube = self.state / "kubeconfig"
+        kube.write_text("private fixture")
+        kube.chmod(0o600)
+        self.mock(lesson.serving_stack, "local_docker")
+        self.mock(lesson.serving_stack, "output", side_effect=[
+            '[{"name":"sandbox"}]', lesson.serving_stack.OWNER, "owned-id"])
+        self.mock(lesson.serving_stack, "loopback_endpoint", return_value="https://127.0.0.1:54321")
+        self.mock(lesson, "command")
+        calls = []
+        def kubectl(*args, **kwargs):
+            calls.append(args)
+            return Mock(stdout=json.dumps({"items": [
+                {"metadata": {"name": name}} for name in ("rustfs", "postgres", "trino", "lightdash")]}))
+        self.mock(lesson.serving_stack, "kubectl", side_effect=kubectl)
+        def verify(path):
+            self.assertEqual(calls[0], (kube, "config", "set-cluster", "k3d-sandbox",
+                                       "--server", "https://127.0.0.1:54321"))
+        self.mock(lesson.serving_stack, "verify_target", side_effect=verify)
+        lesson.cluster()
+
+    def test_dagster_environment_checks_real_release_inputs_before_ready(self):
+        import base64
+        self.mock(lesson, "launch")
+        self.mock(lesson, "wait")
+        self.mock(lesson.serving_stack, "kubectl", return_value=Mock(stdout=json.dumps(
+            {"data": {key: base64.b64encode(b"fixture").decode() for key in
+                      ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD")}})))
+        command = self.mock(lesson, "command")
+        env = lesson.dagster_environment(self.config(), {})
+        self.assertEqual(env["MINIO_BUCKET"], lesson_release.EXISTING["bucket"])
+        self.assertEqual(env["MINIO_ARENA_PREFIX"], "historical-demo-v1/raw_arena")
+        self.assertEqual(env["MINIO_S3_ENDPOINT"], env["MINIO_ENDPOINT"])
+        self.assertEqual(lesson.launch.call_args.args[0:2], ("minio", 9000))
+        self.assertEqual(command.call_args.args[-2:], ("src/verify_data.py", "--in-memory"))
+        self.assertEqual(command.call_args.kwargs["env"]["MINIO_SECRET_KEY"], "fixture")
+        command.side_effect = subprocess.CalledProcessError(1, "verify")
+        with self.assertRaises(subprocess.CalledProcessError):
+            lesson.dagster_environment(self.config(), {})
 
     def test_dashboard_discovery_is_read_only_and_rejects_invalid_ids(self):
         key = self.state / "lightdash-api-key"
@@ -337,11 +371,12 @@ class LightdashLessonTests(unittest.TestCase):
         self.warehouse = {"warehouseConnection": {"type": "trino", "host": "trino",
                           "port": 8081, "dbname": "hive", "schema": "lesson_20261118_01_analytics"}}
 
-    def responses(self, *values):
+    def responses(self, *values, empty=False):
         from io import BytesIO
         self.opener.open.side_effect = [
             BytesIO(json.dumps({"results": value}).encode())
-            for value in ({"version": lightdash.VERSION, "healthy": True}, *values)]
+            for value in ({"version": lightdash.VERSION, "healthy": True,
+                           "requiresOrgRegistration": empty}, *values)]
 
     def test_duplicate_and_known_uuid_mismatch_never_mutate(self):
         for known, projects in ((None, [self.project, self.project]),
@@ -392,6 +427,78 @@ class LightdashLessonTests(unittest.TestCase):
             lightdash.sync_lesson(self.path)
         self.assertNotIn("never-print-fixture", str(error.exception))
         self.run.assert_not_called()
+
+    def test_empty_instance_bootstraps_then_reuses_demo_token(self):
+        from scripts.lesson_lightdash import ACCOUNT_FILE
+
+        with patch("scripts.lesson_lightdash.require_owned_forward"):
+            (self.state / "lightdash-api-key").unlink()
+            self.config.update(project_uuid=self.uuid, lightdash_sync="old-server")
+            lesson.save(self.path, self.config)
+            self.responses({}, {"isSetupComplete": False}, {}, {"token": "demo-token"},
+                           [self.project], self.warehouse, empty=True)
+            lightdash.sync_lesson(self.path)
+            self.assertEqual([call.args[0].get_method() for call in self.opener.open.call_args_list],
+                             ["GET", "POST", "POST", "PATCH", "POST", "GET", "GET"])
+            account_path = self.state / ACCOUNT_FILE
+            self.assertEqual(json.loads(lesson.private_file(account_path))["api_key"], "demo-token")
+            self.opener.open.reset_mock()
+            self.responses([self.project], self.warehouse)
+            lightdash.sync_lesson(self.path)
+            self.assertTrue(all(call.args[0].get_method() == "GET"
+                                for call in self.opener.open.call_args_list))
+
+    def test_populated_instance_without_credentials_is_not_modified(self):
+        (self.state / "lightdash-api-key").unlink()
+        self.responses()
+        with self.assertRaisesRegex(ValueError, "already has an organization"):
+            lightdash.sync_lesson(self.path)
+        self.assertEqual(self.opener.open.call_count, 1)
+        self.run.assert_not_called()
+
+    def test_browser_handoff_sets_session_cookie_and_redirects(self):
+        from http.client import HTTPConnection
+        from threading import Thread
+        from types import SimpleNamespace
+        from urllib.parse import urlsplit
+        from scripts.lesson_lightdash import ACCOUNT_FILE, open_project
+
+        lesson.save(self.state / ACCOUNT_FILE, {"email": "demo@example.invalid", "password": "fixture"})
+        project = f"http://127.0.0.1:8080/projects/{self.uuid}/home"
+        responses = []
+
+        def fetch(url):
+            target = urlsplit(url)
+            connection = HTTPConnection(target.hostname, target.port, timeout=3)
+            try:
+                for path in ("/wrong", target.path):
+                    connection.request("GET", path)
+                    response = connection.getresponse()
+                    responses.append((response.status, response.getheader("Set-Cookie"),
+                                      response.getheader("Location")))
+                    response.read()
+            finally:
+                connection.close()
+
+        workers = []
+
+        def open_url(url):
+            worker = Thread(target=fetch, args=(url,))
+            workers.append(worker)
+            worker.start()
+
+        with (patch("scripts.lesson_lightdash.require_owned_forward"),
+              patch("scripts.lesson_lightdash.LightdashAPI") as api):
+            api.return_value.cookies = [
+                SimpleNamespace(name="connect.sid", value="fixture", path="/", secure=False),
+            ]
+            open_project(project, self.state, open_url)
+        for worker in workers:
+            worker.join(timeout=3)
+        self.assertEqual(responses, [
+            (404, None, None),
+            (303, "connect.sid=fixture; Path=/; HttpOnly; SameSite=Lax", project),
+        ])
 
     def test_failed_sync_keeps_confirmed_uuid_but_never_marks_success(self):
         self.responses([], {}, [self.project], self.warehouse)

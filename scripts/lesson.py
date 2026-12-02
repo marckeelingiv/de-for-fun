@@ -1,6 +1,7 @@
 """Convenience entry point, not a second service framework. See docs/lesson.md."""
 
 import argparse
+import base64
 import ctypes
 import fcntl
 import getpass
@@ -105,12 +106,12 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def http(url, body=None, token=None):
+def http(url, body=None, token=None, timeout=2):
     headers = {"Origin": ORIGIN}
     if body is not None:
         headers.update({"Content-Type": "application/json", "X-Evidence-Token": token})
     request = Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers)
-    with build_opener(NoRedirect).open(request, timeout=2) as response:
+    with build_opener(NoRedirect).open(request, timeout=timeout) as response:
         data = response.read(32 * 1024 * 1024)
         return json.loads(data) if "json" in response.headers.get("Content-Type", "") else data
 
@@ -192,8 +193,10 @@ def cluster():
         descriptor = os.open(kube, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w") as stream:
             stream.write(raw)
-        serving_stack.kubectl(kube, "config", "set-cluster", serving_stack.CONTEXT,
-                              "--server", serving_stack.loopback_endpoint(), capture_output=True)
+    # Docker may assign a new loopback API port when the retained cluster restarts.
+    private_file(kube)
+    serving_stack.kubectl(kube, "config", "set-cluster", serving_stack.CONTEXT,
+                          "--server", serving_stack.loopback_endpoint(), capture_output=True)
     serving_stack.verify_target(kube)
     deployments = json.loads(serving_stack.kubectl(kube, "get", "deployments", "-o", "json",
                                                   capture_output=True).stdout)["items"]
@@ -221,12 +224,38 @@ def build_release(config):
         save(STATE / "config.json", config)
 
 
+def publish_lesson_dashboards(config, analytics):
+    from runpy import run_path
+    from scripts import lightdash_small_demo, serving_stack
+    from scripts.lesson_lightdash import api_key
+
+    with (STATE / "lightdash.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Validate against the pinned schema shipped by the local deployment.
+        schema = serving_stack.kubectl(
+            STATE / "kubeconfig", "exec", "deploy/lightdash",
+            "--", "cat", "/usr/app/packages/backend/src/generated/swagger.json",
+            capture_output=True, timeout=30,
+        ).stdout.encode()
+        visual = run_path(str(ROOT / "lightdash/visual-demo/publish.py"))
+        small_content = lightdash_small_demo.validate_documents(schema, *lightdash_small_demo.documents())
+        visual_content = lightdash_small_demo.validate_documents(schema, *visual["documents"]())
+        key = api_key(STATE)
+        project = str(UUID(config["project_uuid"]))
+        if not key:
+            raise ValueError("No usable Lightdash API key for lesson dashboard publication")
+        lightdash_small_demo.publish_content(
+            *small_content, key, project, analytics, publish=True, resume_verified=True)
+        visual["publish_content"](*visual_content, key, project, analytics, publish=True, resume=True)
+
+
 def dashboard_urls(project):
     """Discover existing dashboards in this project; never publish content."""
+    from scripts.lesson_lightdash import api_key
+
     project = str(UUID(project))
     request = Request(f"http://127.0.0.1:8080/api/v1/projects/{project}/dashboards",
-                      headers={"Authorization": "ApiKey " +
-                               private_file(STATE / "lightdash-api-key").decode().strip()})
+                      headers={"Authorization": "ApiKey " + api_key(STATE)})
     try:
         with build_opener(NoRedirect).open(request, timeout=20) as response:
             payload = json.load(response)
@@ -239,15 +268,36 @@ def dashboard_urls(project):
                          "Response suppressed.") from None
 
 
+def dagster_environment(config, processes):
+    """Connect local DuckDB jobs to the demo's retained historical S3 inputs."""
+    from scripts import lesson_release
+    lesson_release.identity(config["release"])
+    launch("minio", 9000, ["kubectl", "--kubeconfig", str(STATE / "kubeconfig"),
+           "--context", "k3d-sandbox", "-n", "default", "port-forward",
+           "--address", "127.0.0.1", "svc/minio", "9000:9000"], ROOT, processes)
+    wait("http://127.0.0.1:9000/minio/health/live")
+    secret = json.loads(serving_stack.kubectl(
+        STATE / "kubeconfig", "get", "secret", "serving-credentials", "-o", "json",
+        capture_output=True).stdout)["data"]
+    release = config["release"]
+    env = {"MINIO_ENDPOINT": "127.0.0.1:9000", "MINIO_S3_ENDPOINT": "127.0.0.1:9000",
+           "MINIO_ACCESS_KEY": base64.b64decode(secret["MINIO_ROOT_USER"]).decode(),
+           "MINIO_SECRET_KEY": base64.b64decode(secret["MINIO_ROOT_PASSWORD"]).decode(),
+           "MINIO_BUCKET": release["bucket"],
+           "MINIO_ARENA_PREFIX": release["prefix"] + "/raw_arena",
+           "MINIO_PODIUM_PREFIX": release["prefix"] + "/raw_podium",
+           "VERIFY_UNPARTITIONED": "1"}
+    # Check the same inputs before claiming the executable Dagster job is ready.
+    command(*UV, "src/verify_data.py", "--in-memory", env=dict(os.environ, **env))
+    return env
+
+
 def start(config, processes, open_tabs=True):
     from scripts import lesson_release
+    from scripts.lesson_lightdash import open_project
     for name in ("studio", "snapshot", "manifest"):
         if not Path(config[name]).exists():
             raise ValueError(f"Configured {name} missing; rerun lesson-setup explicitly")
-    if not (STATE / "lightdash-api-key").exists():
-        raise ValueError("Human first login required at Lightdash; create a personal API key, then "
-                         "run just lesson-key. See docs/lesson.md. No credentials guessed.")
-    private_file(STATE / "lightdash-api-key")
     if config["source_hashes"] != {config[name]: lesson_release.digest(config[name])
                                    for name in ("snapshot", "manifest")}:
         raise ValueError("Configured saved artifacts changed; review historical input explicitly")
@@ -284,11 +334,13 @@ def start(config, processes, open_tabs=True):
         ["uv", "run", "--offline", "--no-sync", "--project", "lightdash/dbt",
          "python", "-m", "scripts.lightdash", "lesson-sync", str(STATE / "config.json")],
         timeout=360, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL)
+        stderr=None)
     if result.returncode:
         raise ValueError("Lightdash guarded bootstrap/sync failed. Run the lesson-sync diagnostic "
                          "command in docs/lesson.md; no successful automation claimed.")
     config = json.loads(private_file(STATE / "config.json"))
+    publish_lesson_dashboards(config, lesson_release.identity(config["release"])["analytics"])
+    dagster_env = dagster_environment(config, processes)
     # Static Studio remains presentation-only. Its path is explicit local config.
     try:
         free_port(4173)
@@ -310,7 +362,7 @@ def start(config, processes, open_tabs=True):
                "--manifest", config["manifest"], "--graceful-shutdown",
                "--label", "Existing saved generated demo snapshot — not live",
                "--dagster-runtime-db", str(ROOT / "dbt_project/target/evidence-runtime.duckdb")],
-               ROOT, processes, {"EVIDENCE_LIGHTDASH_URL": "http://127.0.0.1:8080",
+               ROOT, processes, {**dagster_env, "EVIDENCE_LIGHTDASH_URL": "http://127.0.0.1:8080",
                                  "EVIDENCE_LIGHTDASH_PROJECT": config["project_uuid"]})
     wait(ORIGIN + "/dashboard.html")
     wait("http://127.0.0.1:4174/api/health")
@@ -322,15 +374,19 @@ def start(config, processes, open_tabs=True):
             if service["missing_prerequisites"]:
                 raise ValueError(f"{name}: missing {', '.join(service['missing_prerequisites'])}; "
                                  "see docs/lesson.md; no implicit compile/docs generation")
-            http(f"http://127.0.0.1:4174/api/services/{name}/start", {}, session["token"])
+            http(f"http://127.0.0.1:4174/api/services/{name}/start", {}, session["token"],
+                 timeout=150)
         wait(service["url"] + suffix)
     urls = [ORIGIN + "/dashboard.html", "http://127.0.0.1:3000/asset-groups",
             "http://127.0.0.1:8085/", f"http://127.0.0.1:8080/projects/{config['project_uuid']}/home"]
     urls.extend(dashboard_urls(config["project_uuid"]))
     if open_tabs:
         for url in urls:
-            command("xdg-open", url)
-    print("Lesson ready (historical generated demo, not live). No dashboards/charts published.")
+            if url == urls[3]:
+                open_project(url, STATE, lambda target: command("xdg-open", target, timeout=15))
+            else:
+                command("xdg-open", url)
+    print("Lesson ready (historical generated demo, not live). Both Lightdash lesson dashboards verified.")
     print("\n".join(urls))
 
 
@@ -357,7 +413,7 @@ def stop(processes):
         save(STATE / "processes.json", processes)
     # pidfd anchors each individual process against PID reuse. Only SIGTERM.
     names = ["companion"] + [name for name in processes if name.startswith("companion-child-")]
-    for name in names + ["studio", "lightdash", "trino"]:
+    for name in names + ["studio", "lightdash", "trino", "minio"]:
         value = processes.get(name)
         if not value or not matches(value):
             continue

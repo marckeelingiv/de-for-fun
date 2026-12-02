@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +19,10 @@ from dagster import (
 from dagster_dbt import DagsterDbtTranslator, DbtCliResource, dbt_assets
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-DBT_MANIFEST_PATH = PROJECT_ROOT / "dbt_project" / "target" / "manifest.json"
+DBT_MANIFEST_PATH = Path(os.environ.get(
+    "DAGSTER_DBT_MANIFEST_PATH",
+    PROJECT_ROOT / "dbt_project" / "target" / "manifest.json",
+))
 DBT_MANIFEST = json.loads(DBT_MANIFEST_PATH.read_text())
 
 VERIFY_TIMEOUT = 120
@@ -81,8 +85,12 @@ def minio_data_verified(context: AssetExecutionContext) -> None:
         cwd=PROJECT_ROOT,
     )
     if result.returncode != 0:
+        context.log.error(result.stdout[-2000:])
         context.log.error(result.stderr[-2000:])
-        raise RuntimeError(f"Verification failed with code {result.returncode}")
+        raise RuntimeError(
+            f"Verification failed with code {result.returncode}\n"
+            f"{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
+        )
     context.log.info(result.stdout[-2000:])
 
 

@@ -45,7 +45,8 @@ def mount_views(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
         domain = TOPIC_TO_DOMAIN[topic]
         table = TOPIC_TO_TABLE[topic]
         view_name = f"v_{table}"
-        s3_uri = f"s3://{bucket}/{domain}/{table}/**/*.parquet"
+        prefix = os.environ.get(f"MINIO_{domain.upper()}_PREFIX", domain)
+        s3_uri = f"s3://{bucket}/{prefix}/{table}/**/*.parquet"
         con.execute(
             f"CREATE OR REPLACE VIEW {view_name} AS "
             f"SELECT * FROM read_parquet('{s3_uri}', hive_partitioning = true)"

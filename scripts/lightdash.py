@@ -276,19 +276,12 @@ def sync_lesson(config_path):
 
 def _sync_lesson(config_path):
     from scripts.lesson import private_file, save
+    from scripts.lesson_lightdash import LightdashAPI, ensure_account
     from scripts.lesson_release import identity, verify
-    from urllib.request import Request, build_opener, HTTPRedirectHandler
-
-    class NoRedirect(HTTPRedirectHandler):
-        def redirect_request(self, *args, **kwargs):
-            return None
 
     config = json.loads(private_file(config_path).decode())
     release = config["release"]
     schema = identity(release)["analytics"]
-    key = private_file(config_path.parent / "lightdash-api-key").decode().strip()
-    if not key or any(char.isspace() for char in key):
-        raise ValueError("Supply a raw API key with just lesson-key; no login/password automation")
     # Tool gates precede any remote mutation, including first-run project creation.
     local_cli(ROOT)
     local_node(ROOT)
@@ -297,22 +290,18 @@ def _sync_lesson(config_path):
     from scripts import serving_stack
     serving_stack.verify_target(config_path.parent / "kubeconfig")
     verify(release)
-    opener = build_opener(NoRedirect)
-
-    def api(path, body=None):
-        request = Request("http://127.0.0.1:8080/api/v1/" + path,
-                          data=json.dumps(body).encode() if body is not None else None,
-                          headers={"Authorization": "ApiKey " + key, "Content-Type": "application/json"})
-        try:
-            with opener.open(request, timeout=20) as response:
-                return json.load(response)["results"]
-        except Exception:
-            raise ValueError("Lightdash API failed; check first login/API key. Response suppressed.") from None
-
-    health = api("health")
+    client = LightdashAPI()
+    health = client.request("health")
     if health.get("version") != VERSION or health.get("healthy") is not True:
         raise ValueError("Unexpected/unhealthy Lightdash server; no project mutation")
-    projects = api("org/projects")
+    key, projects = ensure_account(config_path, config, health)
+
+    def api(path, body=None):
+        try:
+            return client.request(path, body, key=key)
+        except PermissionError:
+            raise ValueError(f"Lightdash denied access to {path}. Check the lesson account's permissions.") from None
+
     matches = [project for project in projects if project["name"] == "DE for Fun"]
     if len(matches) > 1:
         raise ValueError("Duplicate DE for Fun projects; resolve explicitly before syncing")

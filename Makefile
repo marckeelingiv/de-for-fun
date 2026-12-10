@@ -42,6 +42,8 @@ test-serving:
 
 .PHONY: evidence-server test-evidence
 
+.PHONY: semantic-seed semantic-up semantic-down semantic-check semantic-refresh semantic-bi-up semantic-bi-down test-semantic
+
 .PHONY: help setup up down deploy status dashboard trino trino-init trino-smoke generate generate-full buffer stream stream-stop generate-continuous buffer-continuous mount query verify dbt-debug dbt-parse dbt-compile dbt-run dbt-test dbt-compile-trino dbt-run-trino lightdash-lint lightdash-deploy lightdash-upload lightdash-download lightdash-preview lightdash-stop-preview lightdash-config orchestrate mcp mcp-http test-mcp persona-review persona-conversation test-persona-review slides slides-build slides-export
 
 help:
@@ -56,6 +58,14 @@ help:
 	@echo "  make test-serving  - Serving lifecycle safety tests (no infrastructure)"
 	@echo "  make evidence-server - Serve read-only snapshot API on loopback :4174 (EVIDENCE_ARGS=...)"
 	@echo "  make test-evidence   - Run isolated evidence API tests (no infrastructure)"
+	@echo "  make semantic-seed   - Seed dev.duckdb with Arena marts and time_spine_daily"
+	@echo "  make semantic-up     - Seed DuckDB, setup .env if missing, and start semantic layer stack"
+	@echo "  make semantic-check  - Run semantic layer health checks"
+	@echo "  make semantic-refresh - Trigger semantic manifest hot-reload"
+	@echo "  make semantic-down   - Stop semantic layer stack (including bi-tools profile)"
+	@echo "  make semantic-bi-up  - Swap metricflow-server for FlowProxy PG-wire (:5432)"
+	@echo "  make semantic-bi-down - Stop FlowProxy and restart metricflow-server"
+	@echo "  make test-semantic   - Run isolated semantic stack unit tests"
 	@echo "  make setup         - Install local dependencies (k3d, kubectl)"
 	@echo "  make up            - Spin up k3d containerized cluster"
 	@echo "  make down          - Tear down k3d cluster and delete resources"
@@ -286,3 +296,43 @@ evidence-server:
 
 test-evidence:
 	@uv run python src/test_evidence_server.py -v
+
+semantic-seed:
+	@echo "=== Seeding dev.duckdb with Arena marts + time_spine_daily ==="
+	@uv run python src/seed_semantic_duckdb.py
+
+semantic-up: semantic-seed
+	@echo "=== Starting semantic layer stack ==="
+	@test -f semantic_layer/.env || ./semantic_layer/scripts/setup.sh --no-build
+	@docker compose -f semantic_layer/docker-compose.yml up -d --build
+	@echo "Semantic layer endpoints:"
+	@echo "  OpenAPI docs: http://localhost:8080/docs"
+	@echo "  Health check: http://localhost:8080/health"
+	@echo "  MCP endpoint: http://localhost:8081/mcp"
+	@echo "  Nginx proxy:  http://localhost"
+
+semantic-check:
+	@./semantic_layer/scripts/healthcheck.sh
+
+semantic-refresh:
+	@./semantic_layer/scripts/refresh.sh
+
+semantic-down:
+	@echo "=== Stopping semantic layer stack ==="
+	@docker compose -f semantic_layer/docker-compose.yml --profile bi-tools down
+
+semantic-bi-up:
+	@echo "=== Stopping metricflow-server (avoid DuckDB single-writer lock) ==="
+	@docker compose -f semantic_layer/docker-compose.yml stop metricflow-server
+	@echo "=== Starting FlowProxy BI PG-wire endpoint ==="
+	@docker compose -f semantic_layer/docker-compose.yml --profile bi-tools up -d --build flowproxy
+	@echo "Connect via PostgreSQL wire protocol:"
+	@echo "  psql -h localhost -p 5432 -U semantic -d semantic_layer"
+
+semantic-bi-down:
+	@echo "=== Stopping FlowProxy and restarting metricflow-server ==="
+	@docker compose -f semantic_layer/docker-compose.yml --profile bi-tools stop flowproxy
+	@docker compose -f semantic_layer/docker-compose.yml up -d metricflow-server
+
+test-semantic:
+	@uv run python -m unittest src.test_semantic_stack -v

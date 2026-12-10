@@ -63,7 +63,8 @@ class LightdashCompatibilityTests(unittest.TestCase):
         self.assertEqual(len(native), sum(
             len(model["config"]["meta"]["metrics"]) for model in models.values()
         ))  # No duplicate metric names hidden by the lookup.
-        self.assertEqual(set(SEMANTIC_TO_NATIVE), {metric["name"] for metric in self.metrics})
+        lightdash_metrics = [m for m in self.metrics if m["type"] != "ratio"]
+        self.assertEqual(set(SEMANTIC_TO_NATIVE), {metric["name"] for metric in lightdash_metrics})
         self.assertEqual(set(native), set(SEMANTIC_TO_NATIVE.values()))
         measures = {}
         for semantic in self.semantic:
@@ -71,7 +72,7 @@ class LightdashCompatibilityTests(unittest.TestCase):
             for measure in semantic["measures"]:
                 self.assertNotIn(measure["name"], measures)
                 measures[measure["name"]] = (model, measure)
-        for metric in self.metrics:
+        for metric in lightdash_metrics:
             name = metric["name"]
             model_name, actual = native[SEMANTIC_TO_NATIVE[name]]
             self.assertEqual(actual["label"], metric["label"], name)
@@ -103,7 +104,9 @@ class LightdashCompatibilityTests(unittest.TestCase):
                                  {SEMANTIC_TO_NATIVE[name] for name in dependencies})
 
     def test_source_derived_parity_and_dimension_types(self):
-        self.assertEqual(len(self.metrics), 8)
+        lightdash_metrics = [m for m in self.metrics if m["type"] != "ratio"]
+        self.assertEqual(len(lightdash_metrics), 8)
+        self.assertTrue(any(m["type"] == "ratio" for m in self.metrics))
         self.assert_parity(self.models)
         for model in self.models.values():
             columns = {column["name"]: column for column in model["columns"]}

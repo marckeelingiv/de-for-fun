@@ -90,7 +90,8 @@ def main():
         assert manifest["metadata"]["adapter_type"] == "trino"
         assert manifest["metadata"]["dbt_schema_version"].endswith("/v12.json")
         assert len(manifest["semantic_models"]) == 4
-        assert len(manifest["metrics"]) == 8
+        assert len(manifest["metrics"]) >= 8
+        assert len([m for m in manifest["metrics"].values() if m["type"] != "ratio"]) == 8
         assert len([n for n in manifest["nodes"].values()
                     if n["resource_type"] == "model"]) == 14
         # Build an explicitly synthetic compiled-model fixture from parsed metadata.

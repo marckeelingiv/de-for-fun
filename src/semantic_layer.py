@@ -72,6 +72,22 @@ class SemanticManifest:
                     f"Derived metric '{metric_name}' has no input metrics"
                 )
             return self.get_semantic_model_for_metric(input_metrics[0]["name"])
+        if metric["type"] == "ratio":
+            numerator = metric["type_params"].get("numerator")
+            denominator = metric["type_params"].get("denominator")
+            if not numerator or not denominator:
+                raise ValueError(
+                    f"Ratio metric '{metric_name}' must define numerator and denominator"
+                )
+            num_name = numerator["name"]
+            if num_name in self.metrics:
+                return self.get_semantic_model_for_metric(num_name)
+            model = self.measure_to_model.get(num_name)
+            if model is None:
+                raise ValueError(
+                    f"No metric or semantic model found for ratio numerator '{num_name}'"
+                )
+            return model
         measure = metric["type_params"].get("measure")
         if measure is None:
             raise ValueError(f"Metric '{metric_name}' has no measure")
@@ -115,6 +131,36 @@ def load_manifest(manifest_path: str) -> SemanticManifest:
     return SemanticManifest(data)
 
 
+def _resolve_simple_or_measure_sql(
+    manifest: SemanticManifest, ref_name: str, parent_metric_name: str
+) -> tuple[str, str]:
+    """Return (table_alias, agg_sql) for an input metric or measure reference."""
+    if ref_name in manifest.metrics:
+        inp_metric = manifest.get_metric(ref_name)
+        if inp_metric["type"] != "simple":
+            raise ValueError(
+                f"Input metric '{ref_name}' for metric "
+                f"'{parent_metric_name}' must be a simple metric"
+            )
+        measure_ref = inp_metric["type_params"].get("measure")
+        if measure_ref is None:
+            raise ValueError(f"Input metric '{ref_name}' has no measure")
+        measure_name = measure_ref["name"]
+    elif ref_name in manifest.measure_defs:
+        measure_name = ref_name
+    else:
+        raise ValueError(
+            f"Unknown metric or measure '{ref_name}' referenced by '{parent_metric_name}'"
+        )
+    model = manifest.measure_to_model.get(measure_name)
+    if model is None:
+        raise ValueError(f"No semantic model for measure '{measure_name}'")
+    measure_def = manifest.measure_defs.get(measure_name)
+    if measure_def is None:
+        raise ValueError(f"No measure definition for '{measure_name}'")
+    return model["node_relation"]["alias"], _measure_sql(measure_def)
+
+
 def build_query_sql(
     manifest: SemanticManifest,
     metric_name: str,
@@ -140,29 +186,11 @@ def build_query_sql(
         tables: set[str] = set()
         for inp in input_metrics:
             inp_name = inp["name"]
-            inp_metric = manifest.get_metric(inp_name)
-            if inp_metric["type"] != "simple":
-                raise ValueError(
-                    f"Input metric '{inp_name}' for derived metric "
-                    f"'{metric_name}' must be a simple metric"
-                )
-            measure_ref = inp_metric["type_params"].get("measure")
-            if measure_ref is None:
-                raise ValueError(
-                    f"Input metric '{inp_name}' has no measure"
-                )
-            model = manifest.measure_to_model.get(measure_ref["name"])
-            if model is None:
-                raise ValueError(
-                    f"No semantic model for measure '{measure_ref['name']}'"
-                )
-            measure_def = manifest.measure_defs.get(measure_ref["name"])
-            if measure_def is None:
-                raise ValueError(
-                    f"No measure definition for '{measure_ref['name']}'"
-                )
-            tables.add(model["node_relation"]["alias"])
-            agg_map[inp_name] = _measure_sql(measure_def)
+            inp_table, inp_sql = _resolve_simple_or_measure_sql(
+                manifest, inp_name, metric_name
+            )
+            tables.add(inp_table)
+            agg_map[inp_name] = inp_sql
 
         if len(tables) > 1:
             raise ValueError(
@@ -177,6 +205,27 @@ def build_query_sql(
         )
         agg_expr = pattern.sub(lambda m: agg_map[m.group(1)], expr_template)
 
+        model = manifest.get_semantic_model_for_metric(metric_name)
+    elif metric["type"] == "ratio":
+        numerator = metric["type_params"].get("numerator")
+        denominator = metric["type_params"].get("denominator")
+        if not numerator or not denominator:
+            raise ValueError(
+                f"Ratio metric '{metric_name}' must define numerator and denominator"
+            )
+        num_table, num_sql = _resolve_simple_or_measure_sql(
+            manifest, numerator["name"], metric_name
+        )
+        den_table, den_sql = _resolve_simple_or_measure_sql(
+            manifest, denominator["name"], metric_name
+        )
+        if num_table != den_table:
+            raise ValueError(
+                f"Ratio metric '{metric_name}' spans multiple tables: "
+                f"{sorted({num_table, den_table})}"
+            )
+        table = num_table
+        agg_expr = f"({num_sql}) / NULLIF(({den_sql}), 0)"
         model = manifest.get_semantic_model_for_metric(metric_name)
     else:
         measure_ref = metric["type_params"].get("measure")

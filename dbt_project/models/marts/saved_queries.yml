@@ -1,0 +1,50 @@
+version: 2
+
+saved_queries:
+  - name: arena_revenue_by_item_daily
+    description: "Daily POS revenue, transaction count, and revenue per transaction by item."
+    label: Arena Revenue by Item (Daily)
+    query_params:
+      metrics:
+        - total_revenue
+        - transaction_count
+        - revenue_per_transaction
+      group_by:
+        - TimeDimension('metric_time', 'day')
+        - Dimension('vendor_id__item_id')
+    exports:
+      - name: arena_revenue_by_item_daily
+        config:
+          export_as: table
+
+  - name: arena_revenue_by_peak_window
+    description: "Daily POS revenue and sales velocity segmented by peak window."
+    label: Arena Revenue by Peak Window
+    query_params:
+      metrics:
+        - total_revenue
+        - sales_velocity
+        - revenue_per_transaction
+      group_by:
+        - TimeDimension('metric_time', 'day')
+        - Dimension('vendor_id__is_peak_window')
+    exports:
+      - name: arena_revenue_by_peak_window
+        config:
+          export_as: table
+
+  - name: arena_bottlenecks_by_zone_daily
+    description: "Daily average dwell time and bottleneck ratio by arena zone and congestion level."
+    label: Arena Bottlenecks by Zone (Daily)
+    query_params:
+      metrics:
+        - average_dwell_time
+        - arena_bottleneck_ratio
+      group_by:
+        - TimeDimension('metric_time', 'day')
+        - Dimension('beacon_id__zone')
+        - Dimension('beacon_id__congestion_level')
+    exports:
+      - name: arena_bottlenecks_by_zone_daily
+        config:
+          export_as: table

@@ -25,6 +25,7 @@ EXPECTED_METRICS = {
     "merchant_sentiment_score",
     "ai_sla_compliance",
     "ai_token_consumption",
+    "revenue_per_transaction",
 }
 
 EXPECTED_MODELS = {
@@ -66,7 +67,7 @@ class TestMCPServer(unittest.TestCase):
     def test_list_metrics(self):
         result = list_metrics()
         self.assertIsInstance(result, list)
-        self.assertEqual(len(result), 8)
+        self.assertEqual(len(result), len(EXPECTED_METRICS))
         names = {m["name"] for m in result}
         self.assertEqual(names, EXPECTED_METRICS)
         for m in result:
@@ -152,6 +153,23 @@ class TestMCPServer(unittest.TestCase):
         self.assertGreater(result["row_count"], 0)
         self.assertIn("sales_velocity", result["columns"])
         idx = result["columns"].index("sales_velocity")
+        for row in result["rows"]:
+            self.assertIsInstance(row[idx], (int, float))
+
+    def test_get_metric_details_and_query_ratio(self):
+        details = get_metric_details(metric_name="revenue_per_transaction")
+        self.assertEqual(details["type"], "ratio")
+        self.assertEqual(details["semantic_model"], "dynamic_pricing")
+        self.assertIsNone(details["measure"])
+        self.assertTrue(details["available_dimensions"])
+
+        result = query_metric(
+            metric_name="revenue_per_transaction", group_by=["item_id"]
+        )
+        self.assertGreater(result["row_count"], 0)
+        self.assertIn("item_id", result["columns"])
+        self.assertIn("revenue_per_transaction", result["columns"])
+        idx = result["columns"].index("revenue_per_transaction")
         for row in result["rows"]:
             self.assertIsInstance(row[idx], (int, float))
 

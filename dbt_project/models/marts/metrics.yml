@@ -59,3 +59,11 @@ metrics:
     type: simple
     type_params:
       measure: total_tokens_consumed
+
+  - name: revenue_per_transaction
+    description: "Ratio of total_revenue to transaction_count across stored POS mart rows; currency is undeclared."
+    label: Revenue per Transaction
+    type: ratio
+    type_params:
+      numerator: total_revenue
+      denominator: transaction_count

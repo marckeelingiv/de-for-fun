@@ -1,0 +1,12 @@
+# Semantic layer engine (MetricFlow CLI `mf` + dbt-core)
+dbt-core~=1.12.0
+dbt-metricflow~=0.16.0
+
+# Serving layer
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30
+pydantic>=2.7,<3
+redis>=5.0
+
+# Warehouse adapters are installed separately via the DBT_ADAPTERS build arg
+# (see Dockerfile / .env) so you can slim the image to just your warehouse.

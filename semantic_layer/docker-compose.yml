@@ -1,0 +1,199 @@
+# =============================================================================
+# Self-hosted dbt Semantic Layer (Arena dbt_project)
+#
+#   docker compose up -d --build                         # core stack
+#   docker compose --profile bi-tools up -d --build      # + FlowProxy (PG wire for BI tools)
+#
+# Services
+#   redis             query result cache (optional - set CACHE_ENABLED=false to bypass)
+#   dbt-runner        dbt parse loop -> shared semantic_manifest.json
+#   metricflow-server FastAPI over the MetricFlow CLI: REST :8080, MCP :8081
+#   nginx             reverse proxy on :80 with bearer-token check
+#   flowproxy         [profile: bi-tools] PostgreSQL wire protocol for BI tools
+# =============================================================================
+
+x-dbt-env: &dbt-env
+  API_KEY: ${API_KEY:?API_KEY must be set in .env (run ./scripts/setup.sh)}
+  DBT_WAREHOUSE: ${DBT_WAREHOUSE:-duckdb}
+  # DuckDB (local Arena database in ../dbt_project/target/dev.duckdb)
+  DBT_DUCKDB_PATH: ${DBT_DUCKDB_PATH:-/data/dev.duckdb}
+  DBT_DUCKDB_SCHEMA: ${DBT_DUCKDB_SCHEMA:-main}
+  # Trino
+  TRINO_USER: ${TRINO_USER:-project_sandbox}
+  TRINO_HOST: ${TRINO_HOST:-localhost}
+  TRINO_PORT: ${TRINO_PORT:-8081}
+  TRINO_HTTP_SCHEME: ${TRINO_HTTP_SCHEME:-http}
+  TRINO_CATALOG: ${TRINO_CATALOG:-hive}
+  TRINO_SCHEMA: ${TRINO_SCHEMA:-analytics}
+  # Snowflake
+  DBT_SNOWFLAKE_ACCOUNT: ${DBT_SNOWFLAKE_ACCOUNT:-}
+  DBT_SNOWFLAKE_USER: ${DBT_SNOWFLAKE_USER:-}
+  DBT_SNOWFLAKE_PASSWORD: ${DBT_SNOWFLAKE_PASSWORD:-}
+  DBT_SNOWFLAKE_ROLE: ${DBT_SNOWFLAKE_ROLE:-}
+  DBT_SNOWFLAKE_DATABASE: ${DBT_SNOWFLAKE_DATABASE:-}
+  DBT_SNOWFLAKE_WAREHOUSE: ${DBT_SNOWFLAKE_WAREHOUSE:-}
+  DBT_SNOWFLAKE_SCHEMA: ${DBT_SNOWFLAKE_SCHEMA:-SEMANTIC_DEMO}
+  # BigQuery
+  DBT_BIGQUERY_PROJECT: ${DBT_BIGQUERY_PROJECT:-}
+  DBT_BIGQUERY_DATASET: ${DBT_BIGQUERY_DATASET:-semantic_demo}
+  DBT_BIGQUERY_LOCATION: ${DBT_BIGQUERY_LOCATION:-US}
+  GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-/secrets/gcp-key.json}
+  # Postgres
+  DBT_POSTGRES_HOST: ${DBT_POSTGRES_HOST:-}
+  DBT_POSTGRES_PORT: ${DBT_POSTGRES_PORT:-5432}
+  DBT_POSTGRES_USER: ${DBT_POSTGRES_USER:-}
+  DBT_POSTGRES_PASSWORD: ${DBT_POSTGRES_PASSWORD:-}
+  DBT_POSTGRES_DBNAME: ${DBT_POSTGRES_DBNAME:-}
+  DBT_POSTGRES_SCHEMA: ${DBT_POSTGRES_SCHEMA:-semantic_demo}
+  # Databricks
+  DBT_DATABRICKS_HOST: ${DBT_DATABRICKS_HOST:-}
+  DBT_DATABRICKS_HTTP_PATH: ${DBT_DATABRICKS_HTTP_PATH:-}
+  DBT_DATABRICKS_TOKEN: ${DBT_DATABRICKS_TOKEN:-}
+  DBT_DATABRICKS_CATALOG: ${DBT_DATABRICKS_CATALOG:-main}
+  DBT_DATABRICKS_SCHEMA: ${DBT_DATABRICKS_SCHEMA:-semantic_demo}
+  # Redshift
+  DBT_REDSHIFT_HOST: ${DBT_REDSHIFT_HOST:-}
+  DBT_REDSHIFT_PORT: ${DBT_REDSHIFT_PORT:-5439}
+  DBT_REDSHIFT_USER: ${DBT_REDSHIFT_USER:-}
+  DBT_REDSHIFT_PASSWORD: ${DBT_REDSHIFT_PASSWORD:-}
+  DBT_REDSHIFT_DBNAME: ${DBT_REDSHIFT_DBNAME:-}
+  DBT_REDSHIFT_SCHEMA: ${DBT_REDSHIFT_SCHEMA:-semantic_demo}
+
+x-dbt-build: &dbt-build-args
+  DBT_ADAPTERS: ${DBT_ADAPTERS:-dbt-duckdb dbt-trino dbt-postgres dbt-snowflake dbt-bigquery dbt-databricks dbt-redshift}
+
+services:
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    expose:
+      - "6379"          # internal only - not published to the host
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  dbt-runner:
+    build:
+      context: ./dbt_runner
+      args: *dbt-build-args
+    image: dbt-semantic-selfhosted/dbt-runner:latest
+    restart: unless-stopped
+    environment:
+      <<: *dbt-env
+      MANIFEST_REFRESH_INTERVAL: ${MANIFEST_REFRESH_INTERVAL:-300}
+      DBT_RUN_ON_START: ${DBT_RUN_ON_START:-false}
+      METRICFLOW_SERVER_URL: http://metricflow-server:${SERVING_PORT:-8080}
+    volumes:
+      - ../dbt_project:/dbt/project:ro
+      - ./profiles.yml:/dbt/profiles/profiles.yml:ro
+      - manifest_data:/manifest               # shared semantic_manifest.json
+      - ../dbt_project/target:/data           # Arena DuckDB database (/data/dev.duckdb)
+      - ${GCP_KEYFILE_HOST_PATH:-./secrets}:/secrets:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/manifest/semantic_manifest.json"]
+      interval: 15s
+      timeout: 3s
+      retries: 40
+      start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  metricflow-server:
+    build:
+      context: ./serving
+      args: *dbt-build-args
+    image: dbt-semantic-selfhosted/metricflow-server:latest
+    restart: unless-stopped
+    environment:
+      <<: *dbt-env
+      SERVING_PORT: ${SERVING_PORT:-8080}
+      MCP_PORT: ${MCP_PORT:-8081}
+      CACHE_ENABLED: ${CACHE_ENABLED:-true}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-3600}
+      MF_QUERY_TIMEOUT_SECONDS: ${MF_QUERY_TIMEOUT_SECONDS:-300}
+      MANIFEST_POLL_INTERVAL: ${MANIFEST_POLL_INTERVAL:-30}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${SERVING_PORT:-8080}:${SERVING_PORT:-8080}"   # REST + /docs
+      - "${MCP_PORT:-8081}:${MCP_PORT:-8081}"           # MCP
+    volumes:
+      - ../dbt_project:/dbt/project:ro
+      - ./profiles.yml:/dbt/profiles/profiles.yml:ro
+      - manifest_data:/manifest:ro
+      - ../dbt_project/target:/data
+      - ${GCP_KEYFILE_HOST_PATH:-./secrets}:/secrets:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+        required: false        # server degrades gracefully to no-cache
+      dbt-runner:
+        condition: service_started
+
+  # ---------------------------------------------------------------------------
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    environment:
+      API_KEY: ${API_KEY}
+      SERVING_PORT: ${SERVING_PORT:-8080}
+      MCP_PORT: ${MCP_PORT:-8081}
+      # Only substitute these variables in the template (keeps $host etc. intact)
+      NGINX_ENVSUBST_FILTER: "^(API_KEY|SERVING_PORT|MCP_PORT)$"
+    ports:
+      - "80:80"
+      # - "443:443"       # uncomment when enabling the TLS block in nginx.conf
+    volumes:
+      # The official image renders templates/*.template into conf.d/ via envsubst.
+      - ./nginx/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      - metricflow-server
+
+  # ---------------------------------------------------------------------------
+  # FlowProxy (optional): PostgreSQL wire-protocol front end for BI tools
+  # (QuickSight, Metabase, Superset, Tableau, ...). Enable with:
+  #
+  #   docker compose --profile bi-tools up -d --build
+  #
+  # NOTE: FlowProxy currently supports Snowflake, Redshift and DuckDB warehouses.
+  # ---------------------------------------------------------------------------
+  flowproxy:
+    profiles: ["bi-tools"]
+    build:
+      context: ${FLOWPROXY_BUILD_CONTEXT:-https://github.com/dbose/flowproxy.git}
+    image: ${FLOWPROXY_IMAGE:-dbt-semantic-selfhosted/flowproxy:latest}
+    restart: unless-stopped
+    environment:
+      <<: *dbt-env
+      DO_NOT_TRACK: "1"
+      DBT_PROFILES_DIR: /dbt/profiles
+      FLOWPROXY_MANIFEST: /manifest/semantic_manifest.json
+      FLOWPROXY_DBT_PROJECT_DIR: /dbt/project
+      FLOWPROXY_DUCKDB_PATH: ${DBT_DUCKDB_PATH:-/data/dev.duckdb}
+    ports:
+      - "${FLOWPROXY_PORT:-5432}:5432"    # PostgreSQL wire protocol
+    volumes:
+      - ../dbt_project:/dbt/project:ro
+      - ./profiles.yml:/dbt/profiles/profiles.yml:ro
+      - manifest_data:/manifest:ro
+      - ../dbt_project/target:/data
+    depends_on:
+      dbt-runner:
+        condition: service_healthy
+
+volumes:
+  manifest_data:    # semantic_manifest.json shared between dbt-runner -> servers

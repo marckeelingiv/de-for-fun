@@ -176,11 +176,16 @@ services:
     build:
       context: ${FLOWPROXY_BUILD_CONTEXT:-https://github.com/dbose/flowproxy.git}
     image: ${FLOWPROXY_IMAGE:-dbt-semantic-selfhosted/flowproxy:latest}
+    user: "0:0"
+    entrypoint: ["python", "/app/main.py"]
     restart: unless-stopped
     environment:
       <<: *dbt-env
       DO_NOT_TRACK: "1"
       DBT_PROFILES_DIR: /dbt/profiles
+      DBT_LOG_PATH: /tmp/dbt_logs
+      DBT_TARGET_PATH: /tmp/dbt_target
+      DUCKDB_PATH: ${DBT_DUCKDB_PATH:-/data/dev.duckdb}
       FLOWPROXY_MANIFEST: /manifest/semantic_manifest.json
       FLOWPROXY_DBT_PROJECT_DIR: /dbt/project
       FLOWPROXY_DUCKDB_PATH: ${DBT_DUCKDB_PATH:-/data/dev.duckdb}
@@ -189,6 +194,7 @@ services:
     volumes:
       - ../dbt_project:/dbt/project:ro
       - ./profiles.yml:/dbt/profiles/profiles.yml:ro
+      - ./profiles.yml:/dbt/project/profiles.yml:ro
       - manifest_data:/manifest:ro
       - ../dbt_project/target:/data
     depends_on:
